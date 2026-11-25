@@ -1,0 +1,23 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Mobile App (Live Supabase + FCM)",
+      "cwd": "mobile_app",
+      "program": "mobile_app/lib/main.dart",
+      "request": "launch",
+      "type": "dart",
+      "toolArgs": [
+        "--dart-define-from-file=env.json"
+      ]
+    },
+    {
+      "name": "Mobile App (Mode Dummy / UI)",
+      "cwd": "mobile_app",
+      "program": "mobile_app/lib/main.dart",
+      "request": "launch",
+      "type": "dart",
+      "toolArgs": []
+    }
+  ]
+}

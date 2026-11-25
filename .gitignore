@@ -1,0 +1,42 @@
+# Kredensial & Rahasia
+.env
+.env.*
+!.env.example
+**/secrets.h
+!**/secrets.example.h
+mobile_app/env.json
+mobile_app/android/app/google-services.json
+*service-account*.json
+*firebase-adminsdk*.json
+
+# Arduino / ESP32 Build
+firmware/**/build/
+firmware/**/*.bin
+firmware/**/*.elf
+firmware/**/*.map
+
+# Supabase Local / Temp
+supabase/.branches
+supabase/.temp
+
+# Flutter / Dart / Android
+mobile_app/.dart_tool/
+mobile_app/.flutter-plugins
+mobile_app/.flutter-plugins-dependencies
+mobile_app/.packages
+mobile_app/build/
+mobile_app/coverage/
+mobile_app/android/.gradle/
+mobile_app/android/captures/
+mobile_app/android/gradlew
+mobile_app/android/gradlew.bat
+mobile_app/android/local.properties
+mobile_app/android/**/GeneratedPluginRegistrant.java
+mobile_app/android/key.properties
+mobile_app/**/*.jks
+mobile_app/**/*.keystore
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log
