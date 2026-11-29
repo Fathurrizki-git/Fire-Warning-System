@@ -9,6 +9,7 @@ import '../core/system_status.dart';
 import '../models/fire_device.dart';
 import '../models/fire_reading.dart';
 import '../providers/fire_system_provider.dart';
+import '../widgets/acknowledge_popup_dialog.dart';
 import '../widgets/state_banners.dart';
 import '../widgets/trendline_chart_card.dart';
 
@@ -65,26 +66,44 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final notifier = ref.read(fireSystemProvider.notifier);
     final device = state.activeDevice;
     final reading = state.latestReading;
+    final activeAlarm = state.activeUnacknowledgedEvent;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (state.hasNoInternet || device.status == SystemStatus.offline) ...[
+          if (state.hasNoInternet ||
+              device.status == SystemStatus.offline ||
+              activeAlarm != null) ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
               child: SystemConditionBanners(
                 hasNoInternet: state.hasNoInternet,
                 deviceStatus: device.status,
                 lastSeenAt: device.lastSeenAt,
-                activeAlarmEvent: null,
+                now: _now,
+                activeAlarmEvent: activeAlarm,
+                onOpenActiveAlarm:
+                    activeAlarm != null &&
+                        (activeAlarm.newStatus == SystemStatus.kebakaran ||
+                            activeAlarm.newStatus == SystemStatus.waspada)
+                    ? () => showAcknowledgePopup(
+                        context,
+                        event: activeAlarm,
+                        deviceName: device.name,
+                        thresholds: device.thresholds,
+                      )
+                    : null,
+                onRefreshInternet: notifier.refreshConnection,
               ),
             ),
             const SizedBox(height: 10),
           ],
 
-          if (state.isLoading)
+          if (state.hasNoInternet)
+            const OfflineOnlyIndicatorCard()
+          else if (state.isLoading)
             Container(
               height: 320,
               decoration: AppTheme.panelBoxDecoration(radius: 16),

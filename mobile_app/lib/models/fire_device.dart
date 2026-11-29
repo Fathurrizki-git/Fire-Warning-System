@@ -1,3 +1,4 @@
+import '../core/formatters.dart';
 import '../core/system_status.dart';
 
 /// Konfigurasi ambang batas keempat sensor yang bisa diatur di halaman Setting.
@@ -136,9 +137,7 @@ class FireDevice {
       status: SystemStatus.fromString(json['current_status']?.toString()),
       isLatched: json['is_latched'] == true,
       isRelayOn: json['is_relay_on'] == true,
-      lastSeenAt: json['last_seen_at'] != null
-          ? DateTime.tryParse(json['last_seen_at'].toString())
-          : null,
+      lastSeenAt: AppFormatters.parseServerTimestamp(json['last_seen_at']),
       thresholds: SensorThresholds.fromJson(json),
     );
   }

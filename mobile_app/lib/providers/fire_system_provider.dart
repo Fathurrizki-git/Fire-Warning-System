@@ -10,6 +10,7 @@ import '../core/system_status.dart';
 import '../models/fire_device.dart';
 import '../models/fire_event.dart';
 import '../models/fire_reading.dart';
+import '../services/push_notification_service.dart';
 
 /// Rentang waktu grafik Trendline (menyisakan 1 Hour, 1 Day, 1 Month)
 enum TrendRangePreset {
@@ -25,6 +26,8 @@ class FireSystemState {
   final List<FireDevice> devices;
   final String selectedDeviceId;
 
+  /// Apakah aplikasi sedang berada dalam Mode Simulasi (ON) atau Mode Live Supabase (OFF).
+  final bool isSimulationMode;
   final bool isLoading;
   final bool hasNoInternet;
   final bool isEmptyState;
@@ -37,6 +40,7 @@ class FireSystemState {
   const FireSystemState({
     required this.devices,
     required this.selectedDeviceId,
+    this.isSimulationMode = false,
     this.isLoading = false,
     this.hasNoInternet = false,
     this.isEmptyState = false,
@@ -46,7 +50,21 @@ class FireSystemState {
     required this.events,
   });
 
-  bool get isUsingDummyMode => !AppEnv.isSupabaseConfigured;
+  /// Bernilai `true` bila Mode Simulasi diaktifkan manual ATAU kredensial Supabase belum diisi.
+  bool get isUsingDummyMode => isSimulationMode || !AppEnv.isSupabaseConfigured;
+
+  /// Bernilai `true` apabila perangkat ESP32 sedang aktif (online).
+  /// Selama ESP32 aktif, Simulation Mode tidak dapat diaktifkan.
+  bool get isEspDeviceActive {
+    if (isSimulationMode || isLoading || hasNoInternet) return false;
+    if (activeDevice.status == SystemStatus.offline) return false;
+    if (activeDevice.lastSeenAt != null &&
+        DateTime.now().difference(activeDevice.lastSeenAt!) >
+            const Duration(seconds: 65)) {
+      return false;
+    }
+    return true;
+  }
 
   FireDevice get activeDevice {
     for (final d in devices) {
@@ -81,9 +99,21 @@ class FireSystemState {
     return null;
   }
 
+  FireEvent? get activeUnacknowledgedCriticalFireEvent {
+    for (final evt in events) {
+      if (evt.deviceId == selectedDeviceId &&
+          evt.newStatus == SystemStatus.kebakaran &&
+          !evt.isAcknowledged) {
+        return evt;
+      }
+    }
+    return null;
+  }
+
   FireSystemState copyWith({
     List<FireDevice>? devices,
     String? selectedDeviceId,
+    bool? isSimulationMode,
     bool? isLoading,
     bool? hasNoInternet,
     bool? isEmptyState,
@@ -96,6 +126,7 @@ class FireSystemState {
     return FireSystemState(
       devices: devices ?? this.devices,
       selectedDeviceId: selectedDeviceId ?? this.selectedDeviceId,
+      isSimulationMode: isSimulationMode ?? this.isSimulationMode,
       isLoading: isLoading ?? this.isLoading,
       hasNoInternet: hasNoInternet ?? this.hasNoInternet,
       isEmptyState: isEmptyState ?? this.isEmptyState,
@@ -110,24 +141,29 @@ class FireSystemState {
 }
 
 class FireSystemNotifier extends Notifier<FireSystemState> {
+  static const int _maxHistoryPoints = 1000; // Mencakup > 1 jam penuh @ 5 detik (720 titik) + ringkasan
+
   Timer? _tickTimer;
+  Timer? _livePollTimer;
+  bool _isPollingLive = false;
   RealtimeChannel? _realtimeChannel;
   final Random _rng = Random(42);
-  int _idCounter = 200;
+  int _idCounter = 1200;
 
   @override
   FireSystemState build() {
     ref.onDispose(() {
       _tickTimer?.cancel();
-      if (_realtimeChannel != null) {
+      _livePollTimer?.cancel();
+      if (_realtimeChannel != null && AppEnv.isSupabaseConfigured) {
         Supabase.instance.client.removeChannel(_realtimeChannel!);
       }
     });
 
     if (AppEnv.isSupabaseConfigured) {
       Future<void>.microtask(_initializeSupabaseLive);
-      return FireSystemState(
-        devices: const [
+      return const FireSystemState(
+        devices: [
           FireDevice(
             id: 'loading-device',
             deviceCode: 'ESP32-32U-01',
@@ -137,21 +173,78 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           ),
         ],
         selectedDeviceId: 'loading-device',
+        isSimulationMode: false,
         isLoading: true,
         latestReading: null,
-        readingsHistory: const [],
-        events: const [],
+        readingsHistory: [],
+        events: [],
       );
     }
 
-    return _createInitialDummyState();
+    final initialDummy = _createInitialDummyState(enableSimFlag: true);
+    Future<void>.microtask(() => toggleAutoTick(true));
+    return initialDummy;
+  }
+
+  /// Sakelar utama Mode Simulasi ON / OFF.
+  /// - Saat `enable == true`: memutus sementara koneksi Live Supabase, memuat data simulasi
+  ///   resolusi 5 detik, dan menyalakan pengiriman sampel simulasi tiap 5 detik.
+  /// - Saat `enable == false`: mematikan simulasi dan menyambungkan kembali ke Live Supabase.
+  Future<String?> toggleSimulationMode(bool enable) async {
+    if (enable == state.isSimulationMode) return null;
+
+    if (enable) {
+      if (state.isEspDeviceActive) {
+        return 'Perangkat ESP32 sedang aktif. Simulation Mode tidak dapat diaktifkan.';
+      }
+      _stopLivePolling();
+      await _unsubscribeRealtime();
+      final simState = _createInitialDummyState(enableSimFlag: true);
+      state = simState;
+      toggleAutoTick(true);
+      return null;
+    }
+
+    if (!AppEnv.isSupabaseConfigured) {
+      return 'File env.json belum dikonfigurasi. Mode Live memerlukan SUPABASE_URL & SUPABASE_ANON_KEY.';
+    }
+
+    _stopAutoTick();
+    state = state.copyWith(
+      isSimulationMode: false,
+      isLoading: true,
+      hasNoInternet: false,
+    );
+    await _initializeSupabaseLive();
+    return null;
+  }
+
+  /// Menu Refresh pada kotak informasi "Koneksi internet tidak tersedia"
+  Future<void> refreshConnection() async {
+    if (state.isSimulationMode || !AppEnv.isSupabaseConfigured) {
+      state = state.copyWith(hasNoInternet: false);
+      return;
+    }
+
+    state = state.copyWith(isLoading: true, hasNoInternet: false);
+    await _initializeSupabaseLive();
+  }
+
+  Future<void> _unsubscribeRealtime() async {
+    if (_realtimeChannel != null && AppEnv.isSupabaseConfigured) {
+      try {
+        await _realtimeChannel!.unsubscribe();
+        await Supabase.instance.client.removeChannel(_realtimeChannel!);
+      } catch (_) {}
+      _realtimeChannel = null;
+    }
   }
 
   Future<void> _initializeSupabaseLive() async {
+    if (state.isSimulationMode) return;
     try {
       final supabase = Supabase.instance.client;
 
-      // 1. Ambil perangkat & ambang batas sensor dari Supabase
       final devRows = await supabase
           .from('fire_devices')
           .select()
@@ -187,6 +280,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       );
 
       _subscribeSupabaseRealtime();
+      _startLive5sPolling();
     } catch (e) {
       debugPrint('Gagal memuat data awal Supabase: $e');
       state = state.copyWith(isLoading: false, hasNoInternet: true);
@@ -199,7 +293,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
   }) async {
     final supabase = Supabase.instance.client;
 
-    // Ambil pembacaan terbaru, riwayat grafik (30 hari + 24 jam + 1 jam), serta riwayat event
+    // Ambil pembacaan terbaru, riwayat grafik (30 hari + 24 jam + 1 jam penuh @ 5 detik), & event
     final latestRows = await supabase
         .from('fire_readings')
         .select()
@@ -220,13 +314,14 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       params: {'p_device_id': deviceId, 'p_range': '1h'},
     );
 
-    final mergedMap = <int, FireReading>{};
+    final mergedMap = <String, FireReading>{};
     for (final listResp in [trend1m, trend1d, trend1h]) {
       if (listResp is List) {
         for (final item in listResp) {
           if (item is Map<String, dynamic>) {
             final r = FireReading.fromJson(item);
-            mergedMap[r.recordedAt.millisecondsSinceEpoch] = r;
+            final key = '${r.recordedAt.millisecondsSinceEpoch}-${r.id}';
+            mergedMap[key] = r;
           }
         }
       }
@@ -242,6 +337,10 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           mergedReadings.last.recordedAt.isBefore(latestReading.recordedAt)) {
         mergedReadings.add(latestReading);
       }
+    }
+
+    if (mergedReadings.length > _maxHistoryPoints) {
+      mergedReadings.removeRange(0, mergedReadings.length - _maxHistoryPoints);
     }
 
     final eventRows = await supabase
@@ -268,7 +367,98 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     );
   }
 
+  /// Sinkronisasi ringan setiap 5 detik pada Mode Live Supabase agar tidak ada
+  /// pembacaan 5-detikan yang terlewat bila jaringan WebSocket sempat berganti.
+  void _startLive5sPolling() {
+    _livePollTimer?.cancel();
+    _livePollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _pollLatestSupabase5s();
+    });
+  }
+
+  void _stopLivePolling() {
+    _livePollTimer?.cancel();
+    _livePollTimer = null;
+  }
+
+  Future<void> _pollLatestSupabase5s() async {
+    if (state.isSimulationMode ||
+        !AppEnv.isSupabaseConfigured ||
+        state.isLoading ||
+        _isPollingLive ||
+        state.selectedDeviceId == 'loading-device') {
+      return;
+    }
+
+    _isPollingLive = true;
+    try {
+      final supabase = Supabase.instance.client;
+      final deviceId = state.selectedDeviceId;
+
+      final devRows = await supabase
+          .from('fire_devices')
+          .select()
+          .eq('id', deviceId)
+          .limit(1);
+
+      final recentRows = await supabase
+          .from('fire_readings')
+          .select()
+          .eq('device_id', deviceId)
+          .order('recorded_at', ascending: false)
+          .limit(6);
+
+      if (state.isSimulationMode) return;
+
+      List<FireDevice> nextDevices = state.devices;
+      if (devRows.isNotEmpty) {
+        final incomingDev = FireDevice.fromJson(devRows.first);
+        nextDevices = state.devices.map((d) {
+          if (d.id == incomingDev.id) {
+            return incomingDev.copyWith(thresholds: d.thresholds);
+          }
+          return d;
+        }).toList();
+      }
+
+      if (recentRows.isNotEmpty) {
+        final incomingReadings = recentRows
+            .map<FireReading>((r) => FireReading.fromJson(r))
+            .toList()
+          ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
+
+        final existingIds = state.readingsHistory.map((e) => e.id).toSet();
+        final newOnes = incomingReadings
+            .where((r) => !existingIds.contains(r.id))
+            .toList();
+
+        if (newOnes.isNotEmpty) {
+          final combined = [...state.readingsHistory, ...newOnes]
+            ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
+          if (combined.length > _maxHistoryPoints) {
+            combined.removeRange(0, combined.length - _maxHistoryPoints);
+          }
+          state = state.copyWith(
+            devices: nextDevices,
+            latestReading: combined.last,
+            readingsHistory: combined,
+            isEmptyState: false,
+            hasNoInternet: false,
+          );
+          return;
+        }
+      }
+
+      state = state.copyWith(devices: nextDevices, hasNoInternet: false);
+    } catch (_) {
+      // Abaikan kegagalan sesaat agar UI tetap tenang
+    } finally {
+      _isPollingLive = false;
+    }
+  }
+
   void _subscribeSupabaseRealtime() {
+    if (state.isSimulationMode) return;
     final supabase = Supabase.instance.client;
     _realtimeChannel?.unsubscribe();
 
@@ -279,6 +469,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           schema: 'public',
           table: 'fire_devices',
           callback: (payload) {
+            if (state.isSimulationMode) return;
             final row = payload.newRecord;
             if (row.isEmpty) return;
             final incoming = FireDevice.fromJson(row);
@@ -302,6 +493,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           schema: 'public',
           table: 'device_thresholds',
           callback: (payload) {
+            if (state.isSimulationMode) return;
             final row = payload.newRecord;
             final devId = row['device_id']?.toString();
             if (devId == null) return;
@@ -318,14 +510,24 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           schema: 'public',
           table: 'fire_readings',
           callback: (payload) {
+            if (state.isSimulationMode) return;
             final row = payload.newRecord;
             if (row.isEmpty) return;
             final reading = FireReading.fromJson(row);
             if (reading.deviceId != state.selectedDeviceId) return;
 
-            final updatedHistory = [...state.readingsHistory, reading];
-            if (updatedHistory.length > 250) {
-              updatedHistory.removeRange(0, updatedHistory.length - 250);
+            final alreadyExists = state.readingsHistory.any(
+              (r) => r.id == reading.id,
+            );
+            if (alreadyExists) return;
+
+            final updatedHistory = [...state.readingsHistory, reading]
+              ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
+            if (updatedHistory.length > _maxHistoryPoints) {
+              updatedHistory.removeRange(
+                0,
+                updatedHistory.length - _maxHistoryPoints,
+              );
             }
 
             final updatedDevices = state.devices.map((d) {
@@ -352,6 +554,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           schema: 'public',
           table: 'fire_events',
           callback: (payload) {
+            if (state.isSimulationMode) return;
             final row = payload.newRecord;
             if (row.isEmpty) return;
             final evt = FireEvent.fromJson(row);
@@ -370,7 +573,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
         .subscribe();
   }
 
-  FireSystemState _createInitialDummyState() {
+  FireSystemState _createInitialDummyState({bool enableSimFlag = true}) {
     final now = DateTime.now();
     const deviceId = 'panel-trafo-1';
 
@@ -387,7 +590,8 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     final List<FireReading> readings = [];
     int seq = 0;
 
-    for (int d = 30; d >= 2; d -= 2) {
+    // 1. Sampel historis 30 hari (tiap 1 hari di luar 24 jam terakhir)
+    for (int d = 30; d >= 2; d -= 1) {
       final tSample = now.subtract(Duration(days: d));
       final w = sin(d * 0.45) + cos(d * 0.2) * 0.5;
       readings.add(
@@ -405,9 +609,10 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       );
     }
 
-    for (int h = 24; h >= 2; h -= 2) {
-      final tSample = now.subtract(Duration(hours: h));
-      final w = cos(h * 0.38) + sin(h * 0.65) * 0.45;
+    // 2. Sampel historis 24 jam (tiap 30 menit di luar 1 jam terakhir)
+    for (int m = 24 * 60; m >= 65; m -= 30) {
+      final tSample = now.subtract(Duration(minutes: m));
+      final w = cos(m * 0.02) + sin(m * 0.035) * 0.45;
       readings.add(
         FireReading(
           id: 'rd-d-${seq++}',
@@ -423,18 +628,26 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       );
     }
 
-    for (int m = 60; m >= 0; m -= 5) {
-      final tSample = now.subtract(Duration(minutes: m));
-      final w = sin(m * 0.18) + cos(m * 0.09) * 0.35;
+    // 3. Sampel padat tiap 5 DETIK sepanjang 1 jam terakhir (720 titik @ 5 detik)
+    for (int s = 3600; s >= 0; s -= 5) {
+      final tSample = now.subtract(Duration(seconds: s));
+      final w = sin(s * 0.0045) + cos(s * 0.0018) * 0.4;
+      final micro = sin(s * 0.05) * 0.18;
       readings.add(
         FireReading(
-          id: 'rd-h-${seq++}',
+          id: 'rd-5s-${seq++}',
           deviceId: deviceId,
-          flameVoltage: (3.26 - (w.abs() * 0.05)).clamp(0.1, 4.9),
-          smokeVoltage: (0.68 + (w.abs() * 0.07)).clamp(0.1, 4.9),
-          temperature: 46.8 + (w * 2.1),
+          flameVoltage: (3.26 - (w.abs() * 0.05) + (micro * 0.02)).clamp(
+            0.1,
+            4.9,
+          ),
+          smokeVoltage: (0.68 + (w.abs() * 0.07) + (micro * 0.02)).clamp(
+            0.1,
+            4.9,
+          ),
+          temperature: 46.5 + (w * 2.1) + micro,
           tempRateOfRise: 0.3 + (w * 0.2),
-          humidity: (62.0 - (w * 2.0)).clamp(20.0, 95.0),
+          humidity: (62.0 - (w * 2.0) - (micro * 0.5)).clamp(20.0, 95.0),
           status: SystemStatus.normal,
           recordedAt: tSample,
         ),
@@ -490,6 +703,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     return FireSystemState(
       devices: [device],
       selectedDeviceId: deviceId,
+      isSimulationMode: enableSimFlag,
       latestReading: readings.last,
       readingsHistory: readings,
       events: initialEvents,
@@ -498,7 +712,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
 
   void selectDevice(String deviceId) {
     if (deviceId == state.selectedDeviceId) return;
-    if (AppEnv.isSupabaseConfigured) {
+    if (!state.isUsingDummyMode) {
       state = state.copyWith(selectedDeviceId: deviceId, isLoading: true);
       _loadDeviceDataFromSupabase(deviceId: deviceId);
     } else {
@@ -514,7 +728,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       return 'Batas minimum kelembapan harus lebih kecil dari batas maksimum.';
     }
 
-    if (AppEnv.isSupabaseConfigured) {
+    if (!state.isUsingDummyMode) {
       try {
         await Supabase.instance.client.rpc(
           'update_device_thresholds',
@@ -549,7 +763,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     final reading = state.latestReading;
     SystemStatus updatedStatus = currentDevice.status;
 
-    if (!AppEnv.isSupabaseConfigured &&
+    if (state.isUsingDummyMode &&
         reading != null &&
         currentDevice.status != SystemStatus.offline) {
       updatedStatus = _computeOverallStatus(
@@ -563,7 +777,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       if (d.id == state.selectedDeviceId) {
         return d.copyWith(
           status: updatedStatus,
-          isRelayOn: AppEnv.isSupabaseConfigured
+          isRelayOn: !state.isUsingDummyMode
               ? d.isRelayOn
               : (updatedStatus == SystemStatus.kebakaran),
         );
@@ -628,7 +842,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       return 'Catatan pemeriksaan wajib diisi.';
     }
 
-    if (AppEnv.isSupabaseConfigured) {
+    if (!state.isUsingDummyMode) {
       try {
         await Supabase.instance.client.rpc(
           'acknowledge_fire_event',
@@ -655,9 +869,24 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       return evt;
     }).toList();
 
+    final hasRemainingCritical = updatedEvents.any(
+      (e) =>
+          e.deviceId == state.selectedDeviceId &&
+          e.newStatus == SystemStatus.kebakaran &&
+          !e.isAcknowledged,
+    );
+
     final updatedDevices = state.devices.map((d) {
-      if (d.id == state.selectedDeviceId) {
-        return d.copyWith(isLatched: false, isRelayOn: false);
+      if (d.id == state.selectedDeviceId && !hasRemainingCritical) {
+        final nextStatus =
+            (state.isUsingDummyMode && d.status == SystemStatus.kebakaran)
+            ? SystemStatus.normal
+            : d.status;
+        return d.copyWith(
+          isLatched: false,
+          isRelayOn: false,
+          status: nextStatus,
+        );
       }
       return d;
     }).toList();
@@ -670,6 +899,14 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
   }
 
   void simulateStatus(SystemStatus nextStatus) {
+    if (!state.isSimulationMode && state.isEspDeviceActive) {
+      return;
+    }
+    if (!state.isSimulationMode) {
+      _stopLivePolling();
+      _unsubscribeRealtime();
+    }
+
     final now = DateTime.now();
     final currentDevice = state.activeDevice;
     final prevStatus = currentDevice.status;
@@ -729,8 +966,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           status: SystemStatus.kebakaran,
           recordedAt: now,
         );
-        reason =
-            'KEBAKARAN terdeteksi! Flame ${newReading.flamePercent(t).toStringAsFixed(0)}% (${fireFlameVolt.toStringAsFixed(2)} V), Smoke ${newReading.smokePercent(t).toStringAsFixed(0)}% (${fireSmokeVolt.toStringAsFixed(2)} V), Suhu ${newReading.temperature.toStringAsFixed(1)} °C.';
+        reason = 'Kebakaran terdeteksi';
         break;
 
       case SystemStatus.fault:
@@ -772,16 +1008,21 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       ...state.readingsHistory,
       if (nextStatus != SystemStatus.offline) newReading,
     ];
-    if (updatedReadings.length > 80) {
-      updatedReadings.removeRange(0, updatedReadings.length - 80);
+    if (updatedReadings.length > _maxHistoryPoints) {
+      updatedReadings.removeRange(
+        0,
+        updatedReadings.length - _maxHistoryPoints,
+      );
     }
 
+    String? createdEventId;
     final updatedEvents = [...state.events];
     if (prevStatus != nextStatus || nextStatus == SystemStatus.kebakaran) {
+      createdEventId = 'evt-$_idCounter';
       updatedEvents.insert(
         0,
         FireEvent(
-          id: 'evt-$_idCounter',
+          id: createdEventId,
           deviceId: currentDevice.id,
           previousStatus: prevStatus,
           newStatus: nextStatus,
@@ -792,6 +1033,14 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           humidity: newReading.humidity,
           createdAt: now,
         ),
+      );
+    }
+
+    if (createdEventId != null && nextStatus == SystemStatus.kebakaran) {
+      PushNotificationService.instance.showForegroundAlarmNotification(
+        title: 'Alarm Kebakaran - ${currentDevice.name}',
+        body: 'Kebakaran terdeteksi',
+        payload: createdEventId,
       );
     }
 
@@ -811,6 +1060,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     }).toList();
 
     state = state.copyWith(
+      isSimulationMode: true,
       isEmptyState: false,
       isLoading: false,
       devices: updatedDevices,
@@ -855,6 +1105,12 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
   void setNoInternet(bool value) =>
       state = state.copyWith(hasNoInternet: value);
 
+  @visibleForTesting
+  void debugSetStateForTest(FireSystemState nextState) {
+    _stopAutoTick();
+    state = nextState;
+  }
+
   void setEmptyState(bool value) {
     if (value) {
       _stopAutoTick();
@@ -864,11 +1120,13 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
         readingsHistory: const [],
         events: const [],
       );
-    } else if (AppEnv.isSupabaseConfigured) {
+    } else if (!state.isUsingDummyMode) {
       state = state.copyWith(isLoading: true);
       _initializeSupabaseLive();
     } else {
-      final restored = _createInitialDummyState();
+      final restored = _createInitialDummyState(
+        enableSimFlag: state.isSimulationMode,
+      );
       state = restored.copyWith(hasNoInternet: state.hasNoInternet);
     }
   }
@@ -894,7 +1152,8 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
   }
 
   void _emitPeriodicDummySample() {
-    if (state.isEmptyState ||
+    if (!state.isUsingDummyMode ||
+        state.isEmptyState ||
         state.hasNoInternet ||
         state.activeDevice.status == SystemStatus.offline) {
       return;
@@ -920,8 +1179,11 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     );
 
     final updatedReadings = [...state.readingsHistory, nextSample];
-    if (updatedReadings.length > 80) {
-      updatedReadings.removeRange(0, updatedReadings.length - 80);
+    if (updatedReadings.length > _maxHistoryPoints) {
+      updatedReadings.removeRange(
+        0,
+        updatedReadings.length - _maxHistoryPoints,
+      );
     }
 
     final updatedDevices = state.devices.map((d) {

@@ -3,7 +3,6 @@
 .env.*
 !.env.example
 **/secrets.h
-!**/secrets.example.h
 mobile_app/env.json
 mobile_app/android/app/google-services.json
 *service-account*.json

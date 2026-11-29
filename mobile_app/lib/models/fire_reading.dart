@@ -1,3 +1,4 @@
+import '../core/formatters.dart';
 import '../core/system_status.dart';
 import 'fire_device.dart';
 
@@ -158,7 +159,7 @@ class FireReading {
       tempRateOfRise: (json['temp_ror_c_per_min'] as num?)?.toDouble() ?? 0.0,
       humidity: (json['humidity_rh'] as num?)?.toDouble() ?? 0.0,
       status: SystemStatus.fromString(json['status']?.toString()),
-      recordedAt: DateTime.tryParse(json['recorded_at']?.toString() ?? '') ??
+      recordedAt: AppFormatters.parseServerTimestamp(json['recorded_at']) ??
           DateTime.now(),
     );
   }

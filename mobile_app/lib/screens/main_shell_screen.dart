@@ -3,19 +3,23 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../models/fire_event.dart';
 import '../providers/fire_system_provider.dart';
 import '../services/push_notification_service.dart';
+import '../widgets/acknowledge_popup_dialog.dart';
 import '../widgets/floating_bottom_nav.dart';
 import '../widgets/kti_header_and_panel_bar.dart';
 import '../widgets/notification_popup_dialog.dart';
+import '../widgets/simulation_control_sheet.dart';
 import 'dashboard_screen.dart';
 import 'setting_screen.dart';
 import 'trendline_screen.dart';
 
 /// Kerangka utama aplikasi:
 /// - Background gambar `assets/images/bg_main.jpg`
-/// - Header KTI + kotak panel + kotak lonceng pop-up (juga terbuka otomatis saat tap Push Notification)
-/// - Transisi geser halus antar halaman Dashboard, Trendline, dan Setting
+/// - Header KTI + Dropdown Equipment + Kotak Simulation Mode + Lonceng Notifikasi
+/// - Saat terjadi kebakaran tidak langsung memunculkan Acknowledge; baru saat
+///   notifikasi dibuka akan membuka dialog Acknowledge.
 class MainShellScreen extends ConsumerStatefulWidget {
   const MainShellScreen({super.key});
 
@@ -26,6 +30,7 @@ class MainShellScreen extends ConsumerStatefulWidget {
 class _MainShellScreenState extends ConsumerState<MainShellScreen> {
   int _currentIndex = 0;
   bool _isPopupCurrentlyOpen = false;
+
   late final PageController _pageController;
   StreamSubscription<String?>? _notifTapSub;
 
@@ -40,13 +45,14 @@ class _MainShellScreenState extends ConsumerState<MainShellScreen> {
     super.initState();
     _pageController = PageController(initialPage: 0);
 
-    // Buka pop-up lonceng otomatis jika user men-tap Push Notification dari bar HP
     _notifTapSub = PushNotificationService.instance.onNotificationTapStream
-        .listen((_) => _openNotificationPopupSafely());
+        .listen(_handleNotificationOpened);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (PushNotificationService.instance.consumePendingColdStartPopup()) {
-        _openNotificationPopupSafely();
+      final (shouldOpen, eventId) = PushNotificationService.instance
+          .consumePendingColdStart();
+      if (shouldOpen) {
+        _handleNotificationOpened(eventId);
       }
     });
   }
@@ -58,11 +64,51 @@ class _MainShellScreenState extends ConsumerState<MainShellScreen> {
     super.dispose();
   }
 
-  Future<void> _openNotificationPopupSafely() async {
+  Future<void> _openNotificationHistorySafely() async {
     if (!mounted || _isPopupCurrentlyOpen) return;
     _isPopupCurrentlyOpen = true;
     await showNotificationPopup(context);
     _isPopupCurrentlyOpen = false;
+  }
+
+  /// Ketika notifikasi sistem dibuka/ditap oleh pengguna, langsung buka
+  /// dialog Acknowledge untuk alarm yang belum di-acknowledge.
+  Future<void> _handleNotificationOpened(String? eventId) async {
+    if (!mounted || _isPopupCurrentlyOpen) return;
+
+    final state = ref.read(fireSystemProvider);
+    if (state.hasNoInternet) return;
+
+    FireEvent? targetEvent;
+    if (eventId != null && eventId.isNotEmpty) {
+      for (final evt in state.events) {
+        if (evt.id == eventId && !evt.isAcknowledged) {
+          targetEvent = evt;
+          break;
+        }
+      }
+    }
+    targetEvent ??=
+        state.activeUnacknowledgedCriticalFireEvent ??
+        state.activeUnacknowledgedEvent;
+
+    if (targetEvent != null) {
+      final matchedDevice = state.devices.firstWhere(
+        (d) => d.id == targetEvent!.deviceId,
+        orElse: () => state.activeDevice,
+      );
+      _isPopupCurrentlyOpen = true;
+      await showAcknowledgePopup(
+        context,
+        event: targetEvent,
+        deviceName: matchedDevice.name,
+        thresholds: matchedDevice.thresholds,
+      );
+      _isPopupCurrentlyOpen = false;
+      return;
+    }
+
+    await _openNotificationHistorySafely();
   }
 
   void _onSelectTab(int index) {
@@ -100,10 +146,18 @@ class _MainShellScreenState extends ConsumerState<MainShellScreen> {
                   child: KtiHeaderAndPanelBar(
                     devices: state.devices,
                     activeDevice: device,
+                    forceOfflineDisplay: state.hasNoInternet,
                     onSelectDevice: notifier.selectDevice,
-                    blinkRedAlarm: state.hasUnacknowledgedFireAlarm,
-                    unacknowledgedCount: state.unacknowledgedCount,
-                    onTapBell: _openNotificationPopupSafely,
+                    isSimulationMode: state.isSimulationMode,
+                    onTapSimulationBox: () =>
+                        showSimulationControlSheet(context),
+                    blinkRedAlarm:
+                        !state.hasNoInternet &&
+                        state.hasUnacknowledgedFireAlarm,
+                    unacknowledgedCount: state.hasNoInternet
+                        ? 0
+                        : state.unacknowledgedCount,
+                    onTapBell: _openNotificationHistorySafely,
                   ),
                 ),
                 Expanded(

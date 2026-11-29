@@ -49,6 +49,7 @@ class PushNotificationService {
 
   bool _initialized = false;
   bool _pendingPopupFromColdStart = false;
+  String? _pendingColdStartEventId;
   String? _fcmToken;
   bool _isTokenRegisteredInSupabase = false;
 
@@ -62,12 +63,19 @@ class PushNotificationService {
 
   /// Dipanggil oleh `MainShellScreen` saat frame pertama selesai digambar
   /// untuk mengecek apakah aplikasi baru saja dibuka dari tap notifikasi saat mati.
-  bool consumePendingColdStartPopup() {
+  (bool, String?) consumePendingColdStart() {
     if (_pendingPopupFromColdStart) {
       _pendingPopupFromColdStart = false;
-      return true;
+      final eventId = _pendingColdStartEventId;
+      _pendingColdStartEventId = null;
+      return (true, eventId);
     }
-    return false;
+    return (false, null);
+  }
+
+  /// Memicu pembukaan notifikasi secara terprogram (termasuk untuk pengujian widget).
+  void simulateTapNotification({String? eventId}) {
+    _openPopupController.add(eventId);
   }
 
   Future<void> initialize({required bool isSupabaseReady}) async {
@@ -151,6 +159,7 @@ class PushNotificationService {
     final initialMessage = await messaging.getInitialMessage();
     if (initialMessage != null) {
       _pendingPopupFromColdStart = true;
+      _pendingColdStartEventId = initialMessage.data['event_id']?.toString();
     }
 
     // 6. Ambil & daftarkan FCM Registration Token ke Supabase RPC `register_push_token`

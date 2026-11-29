@@ -20,7 +20,7 @@ class TrendlineScreen extends ConsumerStatefulWidget {
 
 class _TrendlineScreenState extends ConsumerState<TrendlineScreen> {
   SensorMetric _selectedMetric = SensorMetric.temperature;
-  TrendRangePreset _selectedRange = TrendRangePreset.oneDay;
+  TrendRangePreset _selectedRange = TrendRangePreset.oneHour;
 
   // Fitur Pemilihan Rentang Waktu spesifik (Tanggal & Jam Mulai - Selesai)
   bool _useTimeFilter = false;
@@ -167,12 +167,15 @@ class _TrendlineScreenState extends ConsumerState<TrendlineScreen> {
                 deviceStatus: device.status,
                 lastSeenAt: device.lastSeenAt,
                 activeAlarmEvent: null,
+                onRefreshInternet: notifier.refreshConnection,
               ),
             ),
             const SizedBox(height: 10),
           ],
 
-          if (state.isLoading)
+          if (state.hasNoInternet)
+            const OfflineOnlyIndicatorCard()
+          else if (state.isLoading)
             Container(
               height: 300,
               decoration: AppTheme.panelBoxDecoration(radius: 16),

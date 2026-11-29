@@ -113,4 +113,19 @@ class AppFormatters {
   static String decimalComma(double value, {int digits = 1}) {
     return value.toStringAsFixed(digits).replaceAll('.', ',');
   }
+
+  /// Parsing timestamp server Supabase (format WIB `YYYY-MM-DD HH:MM:SS` tanpa offset
+  /// maupun ISO-8601 dengan offset) ke waktu lokal perangkat secara akurat.
+  static DateTime? parseServerTimestamp(Object? raw) {
+    if (raw == null) return null;
+    final s = raw.toString().trim();
+    if (s.isEmpty) return null;
+    final hasZone = s.endsWith('Z') ||
+        s.endsWith('z') ||
+        RegExp(r'[+-]\d{2}(:?\d{2})?$').hasMatch(s);
+    final normalized = s.contains('T') ? s : s.replaceFirst(' ', 'T');
+    final parsed =
+        DateTime.tryParse(hasZone ? normalized : '$normalized+07:00');
+    return parsed?.toLocal();
+  }
 }

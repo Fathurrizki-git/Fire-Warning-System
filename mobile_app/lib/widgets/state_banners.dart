@@ -1,59 +1,107 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/app_theme.dart';
 import '../core/formatters.dart';
 import '../core/system_status.dart';
 import '../models/fire_event.dart';
 
-/// Deretan banner kondisi global yang ditampilkan konsisten di setiap halaman:
-/// - Tanpa koneksi internet HP
-/// - Perangkat ESP32 OFFLINE (>60 dtk)
-/// - Alarm aktif yang belum di-acknowledge
+/// Deretan banner kondisi global:
+/// - Saat tanpa internet: menampilkan "Koneksi internet tidak tersedia" + menu Refresh di kanan
+/// - Saat perangkat ESP32 OFFLINE (>60 dtk, internet tersedia)
+/// - Saat alarm aktif di Dashboard: "Alarm Kebakaran" / "Peringatan Waspada" + kotak Acknowledge di kanan
 class SystemConditionBanners extends StatelessWidget {
   final bool hasNoInternet;
   final SystemStatus deviceStatus;
   final DateTime? lastSeenAt;
+  final DateTime? now;
   final FireEvent? activeAlarmEvent;
   final VoidCallback? onOpenActiveAlarm;
+  final VoidCallback? onRefreshInternet;
 
   const SystemConditionBanners({
     super.key,
     required this.hasNoInternet,
     required this.deviceStatus,
     required this.lastSeenAt,
+    this.now,
     required this.activeAlarmEvent,
     this.onOpenActiveAlarm,
+    this.onRefreshInternet,
   });
+
+  String _alarmBannerTitle(SystemStatus status) {
+    switch (status) {
+      case SystemStatus.kebakaran:
+        return 'Alarm Kebakaran';
+      case SystemStatus.waspada:
+        return 'Peringatan Waspada';
+      case SystemStatus.fault:
+        return 'Gangguan Sensor';
+      case SystemStatus.normal:
+      case SystemStatus.offline:
+        return status.label;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        if (hasNoInternet)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            color: const Color(0xFFFEF3C7),
-            child: const Row(
-              children: [
-                Icon(
-                  Icons.wifi_off_rounded,
-                  size: 18,
+    if (hasNoInternet) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        color: const Color(0xFFFEF3C7),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.wifi_off_rounded,
+              size: 18,
+              color: Color(0xFF92400E),
+            ),
+            const SizedBox(width: 9),
+            const Expanded(
+              child: Text(
+                'Koneksi internet tidak tersedia',
+                style: TextStyle(
                   color: Color(0xFF92400E),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
                 ),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Tanpa koneksi internet di HP. Menampilkan data terakhir yang tersimpan.',
-                    style: TextStyle(
-                      color: Color(0xFF92400E),
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+              ),
+            ),
+            if (onRefreshInternet != null) ...[
+              const SizedBox(width: 8),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  backgroundColor: const Color(0xFF92400E),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
                   ),
                 ),
-              ],
-            ),
-          ),
+                onPressed: onRefreshInternet,
+                icon: const Icon(Icons.refresh_rounded, size: 15),
+                label: const Text(
+                  'Refresh',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      children: [
         if (deviceStatus == SystemStatus.offline)
           Container(
             width: double.infinity,
@@ -63,18 +111,35 @@ class SystemConditionBanners extends StatelessWidget {
               children: [
                 const Icon(
                   Icons.cloud_off_rounded,
-                  size: 18,
+                  size: 19,
                   color: Color(0xFF334155),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    'Perangkat ESP32 OFFLINE (terakhir aktif ${AppFormatters.relativeTime(lastSeenAt)}). Alarm lokal LCD & Relay tetap berjalan mandiri.',
-                    style: const TextStyle(
-                      color: Color(0xFF334155),
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'ESP32 OFFLINE',
+                        style: TextStyle(
+                          color: Color(0xFF0F172A),
+                          fontSize: 12.8,
+                          fontWeight: FontWeight.w800,
+                          height: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        AppFormatters.lastUpdateLabel(lastSeenAt, now: now),
+                        style: const TextStyle(
+                          color: Color(0xFF334155),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          height: 1.2,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -83,7 +148,7 @@ class SystemConditionBanners extends StatelessWidget {
         if (activeAlarmEvent != null)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
             color: activeAlarmEvent!.newStatus.primaryColor,
             child: Row(
               children: [
@@ -95,17 +160,20 @@ class SystemConditionBanners extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'ALARM ${activeAlarmEvent!.newStatus.label} BELUM DI-ACK: ${activeAlarmEvent!.triggerReason}',
-                    maxLines: 2,
+                    _alarmBannerTitle(activeAlarmEvent!.newStatus),
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
-                if (onOpenActiveAlarm != null) ...[
+                if (onOpenActiveAlarm != null &&
+                    (activeAlarmEvent!.newStatus == SystemStatus.kebakaran ||
+                        activeAlarmEvent!.newStatus ==
+                            SystemStatus.waspada)) ...[
                   const SizedBox(width: 8),
                   TextButton(
                     style: TextButton.styleFrom(
@@ -117,10 +185,13 @@ class SystemConditionBanners extends StatelessWidget {
                       ),
                       minimumSize: Size.zero,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                     ),
                     onPressed: onOpenActiveAlarm,
                     child: const Text(
-                      'Detail',
+                      'Acknowledge',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
@@ -136,7 +207,54 @@ class SystemConditionBanners extends StatelessWidget {
   }
 }
 
-/// Tampilan seragam untuk kondisi Loading, Kosong, atau Tanpa Koneksi (saat data belum ada).
+/// Kartu yang hanya menampilkan indikator OFFLINE (tanpa menampilkan data terakhir)
+/// ketika koneksi internet tidak tersedia.
+class OfflineOnlyIndicatorCard extends StatelessWidget {
+  const OfflineOnlyIndicatorCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: AppTheme.panelBoxDecoration(radius: 16),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
+        decoration: BoxDecoration(
+          gradient: SystemStatus.offline.statusBoxGradient,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: AppTheme.borderSlate, width: 1.0),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.12),
+              blurRadius: 4,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(SystemStatus.offline.icon, size: 20, color: Colors.white),
+            const SizedBox(width: 8),
+            Text(
+              SystemStatus.offline.label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 17.5,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.6,
+                color: Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tampilan seragam untuk kondisi Loading atau Data Kosong.
 class ScreenStatePlaceholder extends StatelessWidget {
   final IconData icon;
   final String title;

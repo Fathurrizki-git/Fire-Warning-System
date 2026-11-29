@@ -7,7 +7,6 @@ import '../core/system_status.dart';
 import '../models/fire_device.dart';
 import '../providers/fire_system_provider.dart';
 import '../services/push_notification_service.dart';
-import '../widgets/simulation_control_sheet.dart';
 import '../widgets/state_banners.dart';
 import '../widgets/status_badge.dart';
 
@@ -303,6 +302,7 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(fireSystemProvider);
+    final notifier = ref.read(fireSystemProvider.notifier);
     final device = state.activeDevice;
 
     if (_loadedDeviceId != device.id) {
@@ -322,107 +322,94 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
                 deviceStatus: device.status,
                 lastSeenAt: device.lastSeenAt,
                 activeAlarmEvent: null,
+                onRefreshInternet: notifier.refreshConnection,
               ),
             ),
             const SizedBox(height: 10),
           ],
 
-          // 1. Kartu Informasi Status Perangkat
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: AppTheme.panelBoxDecoration(radius: 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.developer_board_rounded,
-                      size: 20,
-                      color: AppTheme.navyDark,
-                    ),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'Informasi Status Perangkat',
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.navyDark,
-                        ),
-                      ),
-                    ),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      onPressed: () => showSimulationControlSheet(context),
-                      icon: const Icon(Icons.science_outlined, size: 15),
-                      label: const Text(
-                        'Simulasi Uji',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const Divider(height: 18),
-                _InfoRow(label: 'Nama Panel', value: device.name),
-                _InfoRow(label: 'Kode Perangkat', value: device.deviceCode),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          if (state.hasNoInternet)
+            const OfflineOnlyIndicatorCard()
+          else ...[
+            // 1. Kartu Informasi Status Perangkat
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: AppTheme.panelBoxDecoration(radius: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
                     children: [
-                      const Text(
-                        'Status Sistem',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: Color(0xFF475569),
-                          fontWeight: FontWeight.w600,
+                      Icon(
+                        Icons.developer_board_rounded,
+                        size: 20,
+                        color: AppTheme.navyDark,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Informasi Status Perangkat',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.navyDark,
+                          ),
                         ),
                       ),
-                      StatusBadge(status: device.status),
                     ],
                   ),
-                ),
-                _InfoRow(
-                  label: 'Penguncian Alarm (Latch)',
-                  value: device.isLatched ? 'Terkunci (Aktif)' : 'Tidak Terkunci',
-                ),
-                _InfoRow(
-                  label: 'Komunikasi Terakhir',
-                  value: device.lastSeenAt != null
-                      ? AppFormatters.dateTimeShortId(device.lastSeenAt!)
-                      : 'Belum pernah',
-                ),
-                _InfoRow(
-                  label: 'Sumber Data',
-                  value: state.isUsingDummyMode
-                      ? 'Simulasi Lokal'
-                      : 'Supabase Realtime',
-                ),
-                ValueListenableBuilder<String>(
-                  valueListenable:
-                      PushNotificationService.instance.statusNotifier,
-                  builder: (context, fcmStatus, _) {
-                    return _InfoRow(
-                      label: 'Push Notification',
-                      value: fcmStatus,
-                    );
-                  },
-                ),
-              ],
+                  const Divider(height: 18),
+                  _InfoRow(label: 'Nama Panel', value: device.name),
+                  _InfoRow(label: 'Kode Perangkat', value: device.deviceCode),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Status Sistem',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: Color(0xFF475569),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        StatusBadge(status: device.status),
+                      ],
+                    ),
+                  ),
+                  _InfoRow(
+                    label: 'Penguncian Alarm (Latch)',
+                    value: device.isLatched
+                        ? 'Terkunci (Aktif)'
+                        : 'Tidak Terkunci',
+                  ),
+                  _InfoRow(
+                    label: 'Komunikasi Terakhir',
+                    value: device.lastSeenAt != null
+                        ? AppFormatters.dateTimeShortId(device.lastSeenAt!)
+                        : 'Belum pernah',
+                  ),
+                  _InfoRow(
+                    label: 'Sumber Data',
+                    value: state.isUsingDummyMode
+                        ? 'Simulation Mode (5 dtk)'
+                        : 'Supabase Realtime (5 dtk)',
+                  ),
+                  ValueListenableBuilder<String>(
+                    valueListenable:
+                        PushNotificationService.instance.statusNotifier,
+                    builder: (context, fcmStatus, _) {
+                      return _InfoRow(
+                        label: 'Push Notification',
+                        value: fcmStatus,
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
+            const SizedBox(height: 12),
 
           // 2. Kartu Pengaturan Ambang Setiap Sensor
           Container(
@@ -650,6 +637,7 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
               ],
             ),
           ),
+          ],
         ],
       ),
     );

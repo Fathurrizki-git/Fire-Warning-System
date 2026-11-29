@@ -3,7 +3,10 @@ import 'package:early_fire_warn_app/main.dart';
 import 'package:early_fire_warn_app/models/fire_device.dart';
 import 'package:early_fire_warn_app/models/fire_reading.dart';
 import 'package:early_fire_warn_app/providers/fire_system_provider.dart';
+import 'package:early_fire_warn_app/services/push_notification_service.dart';
+import 'package:early_fire_warn_app/widgets/acknowledge_popup_dialog.dart';
 import 'package:early_fire_warn_app/widgets/kti_header_and_panel_bar.dart';
+import 'package:early_fire_warn_app/widgets/simulation_control_sheet.dart';
 import 'package:early_fire_warn_app/widgets/trendline_chart_card.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,9 +14,8 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets(
-    'Uji auto-slide Trendline 5 detik, pop-up lonceng Acknowledge, & grid 2x2 Trendline',
+    'Uji 9 revisi UI: Dropdown Equipment, Simulation Mode Pop-up, Offline Refresh, & Acknowledge dari Notifikasi',
     (WidgetTester tester) async {
-      // Gunakan ukuran layar HP Android standar (412 x 915 dp)
       tester.view.physicalSize = const Size(412, 915);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -32,113 +34,243 @@ void main() {
       );
       await tester.pump();
 
-      // 1. Dashboard tampil dengan Trendline awal TEMPERATURE & hanya rentang 1 Hour
+      // 1. Kotak header menampilkan "Simulation\nMode" (tanpa teks ON/OFF) & Dashboard awal
       expect(find.text('Panel Trafo 1'), findsOneWidget);
+      expect(find.text('Simulation\nMode'), findsOneWidget);
+      expect(find.text('SIM'), findsNothing);
       expect(find.text('TEMPERATURE'), findsOneWidget);
+      expect(find.textContaining('Sampling'), findsNothing);
+      expect(find.textContaining('Agregasi'), findsNothing);
       expect(find.text('1 Hour'), findsOneWidget);
-      expect(find.text('1 Day'), findsNothing);
-      expect(find.text('1 Month'), findsNothing);
-      expect(find.text('Custom'), findsNothing);
-      expect(find.text('NORMAL'), findsNWidgets(5)); // 1 kartu jam + 4 sensor (termasuk Humidity)
+      expect(find.text('NORMAL'), findsNWidgets(5));
       expect(find.text('RELAY'), findsOneWidget);
       expect(find.text('RELAY OFF'), findsOneWidget);
 
-      // Setelah 5 detik, Trendline Dashboard bergeser otomatis ke parameter berikutnya (FLAME)
+      // Verifikasi data 1 Hour memiliki titik rapat tiap 5 detik (> 700 titik)
+      final initialState = container.read(fireSystemProvider);
+      final nowInit = initialState.latestReading!.recordedAt;
+      final series5s = TrendlinePlotArea.buildResampledSeries(
+        readings: initialState.readingsHistory,
+        metric: SensorMetric.temperature,
+        thresholds: initialState.activeDevice.thresholds,
+        windowStart: nowInit.subtract(const Duration(hours: 1)),
+        windowEnd: nowInit,
+      );
+      expect(series5s.where((p) => p.hasData).length, greaterThanOrEqualTo(700));
+
+      // 2. Uji Dropdown Equipment: judul hanya "Daftar Equipment" (tanpa jumlah panel)
+      container.read(fireSystemProvider.notifier).toggleMultiPanelDemo(true);
+      await tester.pump();
+      await tester.tap(find.text('Panel Trafo 1').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Daftar Equipment'), findsOneWidget);
+      expect(find.textContaining('PANEL)'), findsNothing);
+      expect(find.textContaining('Panel)'), findsNothing);
+      expect(find.text('Panel Pompa Distribusi 2'), findsOneWidget);
+      await tester.tap(find.text('Panel Trafo 1').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      container.read(fireSystemProvider.notifier).toggleMultiPanelDemo(false);
+      await tester.pump();
+
+      // 3. Uji Pop-up Simulation Mode:
+      //    a) Saat aktif -> buka pop-up kontrol skenario
+      await tester.tap(find.byType(SimulationModeHeaderBox));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(SimulationModePopupDialog), findsOneWidget);
+      expect(find.text('Matikan Simulation Mode'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      //    b) Saat ESP32 aktif (online) -> Simulation Mode TIDAK bisa diaktifkan
+      final simSnapshot = container.read(fireSystemProvider);
+      container.read(fireSystemProvider.notifier).debugSetStateForTest(
+        simSnapshot.copyWith(
+          isSimulationMode: false,
+          devices: [
+            simSnapshot.activeDevice.copyWith(
+              status: SystemStatus.normal,
+              lastSeenAt: DateTime.now(),
+            ),
+          ],
+        ),
+      );
+      await tester.pump();
+      expect(container.read(fireSystemProvider).isEspDeviceActive, isTrue);
+      await tester.tap(find.byType(SimulationModeHeaderBox));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('ESP32 Sedang Aktif'), findsOneWidget);
+      expect(find.text('Aktifkan'), findsNothing);
+      expect(container.read(fireSystemProvider).isSimulationMode, isFalse);
+      await tester.tap(find.text('Mengerti'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      //    c) Saat ESP32 offline & Simulasi mati -> 1x klik buka konfirmasi, belum langsung menyala
+      container.read(fireSystemProvider.notifier).debugSetStateForTest(
+        simSnapshot.copyWith(
+          isSimulationMode: false,
+          devices: [
+            simSnapshot.activeDevice.copyWith(status: SystemStatus.offline),
+          ],
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.byType(SimulationModeHeaderBox));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Aktifkan Simulation Mode?'), findsOneWidget);
+      expect(container.read(fireSystemProvider).isSimulationMode, isFalse);
+      await tester.tap(find.text('Aktifkan'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(container.read(fireSystemProvider).isSimulationMode, isTrue);
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      // 4. Setelah 5 detik, Trendline Dashboard bergeser otomatis ke parameter FLAME
       await tester.pump(const Duration(seconds: 5));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('TEMPERATURE'), findsNothing);
-      expect(find.text('FLAME'), findsNWidgets(2)); // 1 di kartu sensor, 1 di judul Trendline
+      expect(find.text('FLAME'), findsNWidgets(2));
 
-      // 2. Simulasikan KEBAKARAN -> Lonceng berkedip merah, klik buka Pop-up Dialog
+      // 5. Simulasikan WASPADA -> Banner "Peringatan Waspada" + kotak "Acknowledge" tampil di Dashboard
+      container
+          .read(fireSystemProvider.notifier)
+          .simulateStatus(SystemStatus.waspada);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Peringatan Waspada'), findsOneWidget);
+      expect(find.text('Acknowledge'), findsOneWidget);
+
+      //    Simulasikan KEBAKARAN -> Acknowledge TIDAK langsung muncul otomatis!
+      //    Pada Dashboard tampil "Alarm Kebakaran" (tanpa "BELUM DI-ACK") + kotak "Acknowledge".
       container
           .read(fireSystemProvider.notifier)
           .simulateStatus(SystemStatus.kebakaran);
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
       expect(
         container.read(fireSystemProvider).hasUnacknowledgedFireAlarm,
         isTrue,
       );
-      // Pastikan teks tambahan KLIK LONCENG UNTUK ACK sudah dihapus & Relay berubah jadi ON
-      expect(find.textContaining('KLIK LONCENG'), findsNothing);
-      expect(find.text('RELAY ON'), findsOneWidget);
+      expect(find.byType(AcknowledgePopupDialog), findsNothing);
+      expect(find.text('Alarm Kebakaran'), findsOneWidget);
+      expect(find.text('Acknowledge'), findsOneWidget);
+      expect(find.textContaining('BELUM DI-ACK'), findsNothing);
 
+      // 6. Buka Riwayat Notifikasi -> isi kotak kebakaran hanya "Kebakaran terdeteksi"
       await tester.tap(find.byType(BlinkingBellBox));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-
       expect(find.text('Riwayat Notifikasi & Alarm'), findsOneWidget);
-      await tester.tap(find.text('Acknowledge').first);
+      expect(find.text('Kebakaran terdeteksi'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close_rounded));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 350));
+
+      // 7. Saat notifikasi dibuka -> membuka pop-up Acknowledge bertajuk "Alarm Kebakaran" (tanpa kata "Pop-up")
+      PushNotificationService.instance.simulateTapNotification();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.byType(AcknowledgePopupDialog), findsOneWidget);
+      expect(find.textContaining('Pop-up'), findsNothing);
+      expect(find.text('Alarm Kebakaran'), findsNWidgets(2)); // Banner + Dialog Header
+      for (final label in ['FLAME', 'SMOKE', 'TEMP', 'HUMIDITY']) {
+        expect(
+          find.descendant(
+            of: find.byType(AcknowledgePopupDialog),
+            matching: find.text(label),
+          ),
+          findsOneWidget,
+        );
+      }
 
       await tester.enterText(find.byType(TextField).at(0), 'Rizki');
       await tester.enterText(
         find.byType(TextField).at(1),
         'Panel Trafo 1 aman terkendali.',
       );
-      final confirmBtn = find.text('Konfirmasi Acknowledge');
-      await Scrollable.ensureVisible(
-        tester.element(confirmBtn),
-        alignment: 0.5,
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AcknowledgePopupDialog),
+          matching: find.text('Acknowledge'),
+        ),
       );
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(confirmBtn);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.text('Acknowledge Berhasil'), findsOneWidget);
+      await tester.tap(find.text('Selesai'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
 
       expect(
         container.read(fireSystemProvider).hasUnacknowledgedFireAlarm,
         isFalse,
       );
 
-      // Tutup pop-up dialog
-      await tester.tap(find.byIcon(Icons.close_rounded));
+      // 8. Uji kondisi tanpa internet:
+      //    - Teks: "Koneksi internet tidak tersedia" + tombol "Refresh" di samping kanan
+      //    - Jangan tampilkan data terakhir, hanya indikator OFFLINE saja
+      container.read(fireSystemProvider.notifier).setNoInternet(true);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(milliseconds: 300));
 
-      // 3. Pindah ke tab Trendline dengan animasi -> cek 4 pilihan 2x2 & tanpa Custom
+      expect(find.text('Koneksi internet tidak tersedia'), findsOneWidget);
+      expect(find.text('Refresh'), findsOneWidget);
+      expect(find.text('OFFLINE'), findsOneWidget);
+      expect(find.text('SMOKE'), findsNothing);
+      expect(find.textContaining('Last Update'), findsNothing);
+
+      // Klik Refresh -> kembali menampilkan data normal
+      await tester.tap(find.text('Refresh'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(container.read(fireSystemProvider).hasNoInternet, isFalse);
+      expect(find.text('SMOKE'), findsWidgets);
+      expect(find.textContaining('Last Update'), findsOneWidget);
+
+      // 8b. Uji kondisi ESP32 OFFLINE (HP tetap ada internet):
+      //     Banner menampilkan "ESP32 OFFLINE" + "Last Update: ...", kartu sensor tetap tampil
+      container
+          .read(fireSystemProvider.notifier)
+          .simulateStatus(SystemStatus.offline);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('ESP32 OFFLINE'), findsOneWidget);
+      expect(find.textContaining('Last Update:'), findsNWidgets(2));
+      expect(find.text('HUMIDITY'), findsOneWidget);
+
+      container
+          .read(fireSystemProvider.notifier)
+          .simulateStatus(SystemStatus.normal);
+      await tester.pump();
+
+      // 9. Pindah ke tab Trendline & Setting -> cek Simpan Konfigurasi
       await tester.tap(find.text('Trendline').last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
-
       expect(find.text('Pilih Parameter Trendline'), findsOneWidget);
-      expect(find.text('Suhu (°C)'), findsOneWidget);
-      expect(find.text('Flame (%)'), findsOneWidget);
-      expect(find.text('Smoke (%)'), findsOneWidget);
-      expect(find.text('Humidity (%)'), findsOneWidget);
-      expect(find.text('Pemilihan Rentang Waktu'), findsOneWidget);
-      expect(find.text('Batas Atas Sumbu Y'), findsOneWidget);
-      expect(find.text('Manual'), findsOneWidget);
-      expect(find.text('Custom'), findsNothing);
+      expect(find.textContaining('Sampling'), findsNothing);
+      expect(find.textContaining('Agregasi'), findsNothing);
 
-      // Uji klik mode Manual batas atas Sumbu Y & transisi rentang 1 Month -> 1 Day -> 1 Hour
-      await tester.tap(find.text('Manual'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Batas Atas'), findsOneWidget);
-
-      await tester.tap(find.text('1 Month').last);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      await tester.tap(find.text('1 Day').last);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      await tester.tap(find.text('1 Hour').last);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      // 4. Pindah ke tab Setting -> uji tombol Simpan Konfigurasi & pop-up animasi
-      await tester.pump(const Duration(seconds: 4)); // Tunggu snackbar sebelumnya hilang
       await tester.tap(find.text('Setting'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
+      expect(find.text('Informasi Status Perangkat'), findsOneWidget);
+      expect(find.textContaining('Mode Simulasi: ON'), findsNothing);
 
       final saveBtn = find.text('Simpan Konfigurasi');
-      expect(saveBtn, findsOneWidget);
       await Scrollable.ensureVisible(tester.element(saveBtn), alignment: 0.3);
       await tester.pump(const Duration(milliseconds: 250));
       await tester.tap(saveBtn);
@@ -150,7 +282,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 
-      // 5. Pastikan slot waktu yang belum memiliki data rekaman bernilai 0 (hasData == false)
+      // 10. Pastikan slot waktu yang belum memiliki data rekaman bernilai 0 (hasData == false)
       final now = DateTime(2026, 11, 25, 16, 0);
       final singleRecentReading = [
         FireReading(

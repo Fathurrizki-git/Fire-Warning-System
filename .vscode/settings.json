@@ -1,5 +1,8 @@
 {
   "dart.flutterAdditionalArgs": [
     "--dart-define-from-file=env.json"
-  ]
+  ],
+  "terminal.integrated.env.windows": {
+    "PATH": "${env:PATH};${env:LOCALAPPDATA}\\Android\\sdk\\platform-tools"
+  }
 }

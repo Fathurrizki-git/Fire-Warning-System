@@ -1,3 +1,4 @@
+import '../core/formatters.dart';
 import '../core/system_status.dart';
 
 /// Data perubahan status & histori acknowledge -> tabel `fire_events`.
@@ -75,11 +76,10 @@ class FireEvent {
       smokeVoltage: (json['smoke_voltage'] as num?)?.toDouble() ?? 0.0,
       temperature: (json['temperature_c'] as num?)?.toDouble() ?? 0.0,
       humidity: (json['humidity_rh'] as num?)?.toDouble() ?? 0.0,
-      createdAt: DateTime.tryParse(json['created_at']?.toString() ?? '') ??
+      createdAt: AppFormatters.parseServerTimestamp(json['created_at']) ??
           DateTime.now(),
-      acknowledgedAt: json['acknowledged_at'] != null
-          ? DateTime.tryParse(json['acknowledged_at'].toString())
-          : null,
+      acknowledgedAt:
+          AppFormatters.parseServerTimestamp(json['acknowledged_at']),
       acknowledgedBy: json['acknowledged_by_name']?.toString(),
       ackNote: json['ack_note']?.toString(),
     );
