@@ -27,7 +27,8 @@ class MainShellScreen extends ConsumerStatefulWidget {
   ConsumerState<MainShellScreen> createState() => _MainShellScreenState();
 }
 
-class _MainShellScreenState extends ConsumerState<MainShellScreen> {
+class _MainShellScreenState extends ConsumerState<MainShellScreen>
+    with WidgetsBindingObserver {
   int _currentIndex = 0;
   bool _isPopupCurrentlyOpen = false;
 
@@ -43,6 +44,7 @@ class _MainShellScreenState extends ConsumerState<MainShellScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _pageController = PageController(initialPage: 0);
 
     _notifTapSub = PushNotificationService.instance.onNotificationTapStream
@@ -58,7 +60,15 @@ class _MainShellScreenState extends ConsumerState<MainShellScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState appState) {
+    if (appState == AppLifecycleState.resumed) {
+      ref.read(fireSystemProvider.notifier).checkConnectivityNow();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _notifTapSub?.cancel();
     _pageController.dispose();
     super.dispose();
@@ -82,7 +92,7 @@ class _MainShellScreenState extends ConsumerState<MainShellScreen> {
     FireEvent? targetEvent;
     if (eventId != null && eventId.isNotEmpty) {
       for (final evt in state.events) {
-        if (evt.id == eventId && !evt.isAcknowledged) {
+        if (evt.id == eventId && evt.needsAttention) {
           targetEvent = evt;
           break;
         }
@@ -153,7 +163,13 @@ class _MainShellScreenState extends ConsumerState<MainShellScreen> {
                         showSimulationControlSheet(context),
                     blinkRedAlarm:
                         !state.hasNoInternet &&
-                        state.hasUnacknowledgedFireAlarm,
+                        state.hasUnacknowledgedUrgentAlarm,
+                    blinkColor: state.hasUnacknowledgedFireAlarm
+                        ? const Color(0xFFDC2626)
+                        : const Color(0xFF6D28D9),
+                    blinkBorderColor: state.hasUnacknowledgedFireAlarm
+                        ? const Color(0xFF991B1B)
+                        : const Color(0xFF4C1D95),
                     unacknowledgedCount: state.hasNoInternet
                         ? 0
                         : state.unacknowledgedCount,

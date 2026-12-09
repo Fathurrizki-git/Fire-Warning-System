@@ -173,7 +173,7 @@ class SystemConditionBanners extends StatelessWidget {
                 if (onOpenActiveAlarm != null &&
                     (activeAlarmEvent!.newStatus == SystemStatus.kebakaran ||
                         activeAlarmEvent!.newStatus ==
-                            SystemStatus.waspada)) ...[
+                            SystemStatus.fault)) ...[
                   const SizedBox(width: 8),
                   TextButton(
                     style: TextButton.styleFrom(

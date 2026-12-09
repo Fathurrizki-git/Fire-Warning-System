@@ -35,13 +35,17 @@ void LcdUi::showMessage(const char *line0, const char *line1) {
   printRow(1, line1);
 }
 
-void LcdUi::render(const SensorSample &s, const EvalResult &e, bool relayOn, bool wifiOk, bool cloudOk, uint32_t nowMs) {
+void LcdUi::render(const SensorSample &s, const EvalResult &e, bool relayOn,
+                   bool wifiOk, bool cloudOk, bool portalActive, uint32_t nowMs) {
   if (nowMs - _lastRenderMs < 350) return;
   _lastRenderMs = nowMs;
 
+  const uint8_t totalPages = portalActive ? 3 : 2;
   if (nowMs - _lastPageMs >= LCD_PAGE_MS) {
     _lastPageMs = nowMs;
-    _page = (_page + 1) % 2;
+    _page = (_page + 1) % totalPages;
+  } else if (_page >= totalPages) {
+    _page = 0;
   }
 
   const char *stShort = "NORM";
@@ -49,16 +53,18 @@ void LcdUi::render(const SensorSample &s, const EvalResult &e, bool relayOn, boo
   else if (e.confirmed == SystemStatus::WASPADA) stShort = "WARN ";
   else if (e.confirmed == SystemStatus::FAULT)   stShort = "FAULT";
 
-  const char *netTag = !wifiOk ? "NO-WIFI" : (cloudOk ? "ONLINE" : "SYNC..");
+  const char *netTag = portalActive ? "AP:SET" : (!wifiOk ? "NO-WIFI" : (cloudOk ? "ONLINE" : "SYNC.."));
 
   char row0[24], row1[24];
   snprintf(row0, sizeof(row0), "%s R:%d %s", stShort, relayOn ? 1 : 0, netTag);
   if (_page == 0) {
     snprintf(row1, sizeof(row1), "F:%2.0f%% S:%2.0f%%%s",
              e.flamePct, e.smokePct, s.mq2WarmingUp ? "*" : "");
-  } else {
+  } else if (_page == 1) {
     snprintf(row1, sizeof(row1), "T:%4.1fC H:%2.0f%%",
              s.temperatureC, s.humidityRh);
+  } else {
+    snprintf(row1, sizeof(row1), "AP:192.168.4.1");
   }
 
   printRow(0, row0);

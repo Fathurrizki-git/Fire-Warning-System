@@ -17,6 +17,8 @@ class KtiHeaderAndPanelBar extends StatelessWidget {
   final bool isSimulationMode;
   final VoidCallback onTapSimulationBox;
   final bool blinkRedAlarm;
+  final Color blinkColor;
+  final Color blinkBorderColor;
   final int unacknowledgedCount;
   final VoidCallback onTapBell;
 
@@ -29,6 +31,8 @@ class KtiHeaderAndPanelBar extends StatelessWidget {
     required this.isSimulationMode,
     required this.onTapSimulationBox,
     required this.blinkRedAlarm,
+    this.blinkColor = const Color(0xFFDC2626),
+    this.blinkBorderColor = const Color(0xFF991B1B),
     required this.unacknowledgedCount,
     required this.onTapBell,
   });
@@ -74,6 +78,8 @@ class KtiHeaderAndPanelBar extends StatelessWidget {
             const SizedBox(width: 7),
             BlinkingBellBox(
               isBlinkingRed: blinkRedAlarm,
+              blinkColor: blinkColor,
+              blinkBorderColor: blinkBorderColor,
               badgeCount: unacknowledgedCount,
               onTap: onTapBell,
             ),
@@ -425,12 +431,16 @@ class SimulationModeHeaderBox extends StatelessWidget {
 /// secara halus saat terjadi status KEBAKARAN yang belum di-acknowledge.
 class BlinkingBellBox extends StatefulWidget {
   final bool isBlinkingRed;
+  final Color blinkColor;
+  final Color blinkBorderColor;
   final int badgeCount;
   final VoidCallback onTap;
 
   const BlinkingBellBox({
     super.key,
     required this.isBlinkingRed,
+    this.blinkColor = const Color(0xFFDC2626),
+    this.blinkBorderColor = const Color(0xFF991B1B),
     required this.badgeCount,
     required this.onTap,
   });
@@ -489,12 +499,12 @@ class _BlinkingBellBoxState extends State<BlinkingBellBox>
 
         final Color boxColor = Color.lerp(
           const Color(0xBDEDF6FF),
-          const Color(0xFFDC2626),
+          widget.blinkColor,
           t,
         )!;
         final Color borderColor = Color.lerp(
           AppTheme.borderSlate,
-          const Color(0xFF991B1B),
+          widget.blinkBorderColor,
           t,
         )!;
         final Color iconColor = Color.lerp(

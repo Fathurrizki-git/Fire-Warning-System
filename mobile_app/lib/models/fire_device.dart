@@ -91,6 +91,7 @@ class FireDevice {
   final SystemStatus status;
   final bool isLatched;
   final bool isRelayOn;
+  final bool isRelayForced;
   final DateTime? lastSeenAt;
   final SensorThresholds thresholds;
 
@@ -102,6 +103,7 @@ class FireDevice {
     required this.status,
     this.isLatched = false,
     this.isRelayOn = false,
+    this.isRelayForced = false,
     this.lastSeenAt,
     this.thresholds = const SensorThresholds(),
   });
@@ -112,6 +114,7 @@ class FireDevice {
     SystemStatus? status,
     bool? isLatched,
     bool? isRelayOn,
+    bool? isRelayForced,
     DateTime? lastSeenAt,
     SensorThresholds? thresholds,
   }) {
@@ -123,6 +126,7 @@ class FireDevice {
       status: status ?? this.status,
       isLatched: isLatched ?? this.isLatched,
       isRelayOn: isRelayOn ?? this.isRelayOn,
+      isRelayForced: isRelayForced ?? this.isRelayForced,
       lastSeenAt: lastSeenAt ?? this.lastSeenAt,
       thresholds: thresholds ?? this.thresholds,
     );
@@ -137,6 +141,7 @@ class FireDevice {
       status: SystemStatus.fromString(json['current_status']?.toString()),
       isLatched: json['is_latched'] == true,
       isRelayOn: json['is_relay_on'] == true,
+      isRelayForced: json['is_relay_forced'] == true,
       lastSeenAt: AppFormatters.parseServerTimestamp(json['last_seen_at']),
       thresholds: SensorThresholds.fromJson(json),
     );

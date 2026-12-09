@@ -3,11 +3,13 @@
 // Fitur Utama:
 // - Bus I2C 1 (Wire  GPIO21/22): ADS1115 (SEN-0004 A0 & MQ-2 A1), LCD 16x2, AHT20 #1
 // - Bus I2C 2 (Wire1 GPIO19/18): AHT20 #2 (deteksi hotspot max(T1,T2) & avg(RH1,RH2))
-// - Perhitungan Rate-of-Rise (°C/menit), voting multi-sensor, konfirmasi >= 2 dtk
+// - Wi-Fi Manager Captive Portal Native Non-Blocking (EFW-PANEL-SETUP / 192.168.4.1)
+//   dengan branding PT KTI (/logo.png & /bg.jpg di PROGMEM) & simpan NVS permanen
 // - Proteksi lokal fail-safe (Relay GPIO26 Active-HIGH & LCD 16x2 aktif meski tanpa Wi-Fi)
 // - Pengiriman berkala tiap 5 dtk ke Supabase (`ingest_fire_reading`) + kirim instan saat alarm
-// - Sinkronisasi ambang batas dinamis (disimpan ke NVS) & status Latch/Acknowledge aplikasi
-// - Hardware Task Watchdog Timer (auto-recovery dari gangguan EMI panel listrik)
+// - Sinkronisasi ambang batas dinamis (NVS) & status Latch/Acknowledge aplikasi
+// - Tombol BOOT (GPIO0): tahan 2 dtk = Reset Latch lokal | tahan 6 dtk = Buka Portal Wi-Fi
+// - Hardware Task Watchdog Timer (15 dtk)
 // ============================================================================
 #include <Arduino.h>
 #include <Wire.h>
@@ -18,12 +20,14 @@
 #include "evaluator.h"
 #include "relay_ctrl.h"
 #include "lcd_ui.h"
+#include "wifi_portal.h"
 #include "supabase_client.h"
 
 SensorManager   sensors;
 AlarmEvaluator  evaluator;
 RelayController relay;
 LcdUi           lcdUi;
+WiFiPortal      wifiPortal;
 SupabaseClient  cloud;
 
 uint32_t lastSendMs     = 0;
@@ -59,24 +63,32 @@ void setup() {
 
   evaluator.begin();
   sensors.begin();
-  cloud.begin();
+  wifiPortal.begin();
   initWatchdog();
 
-  Serial.println("\n=== EFW DEPLOY FIRMWARE (ESP32-WROOM-32U | DUAL AHT20) AKTIF ===");
+  Serial.println("\n=== EFW DEPLOY FIRMWARE (ESP32-WROOM-32U | WI-FI PORTAL) AKTIF ===");
+  Serial.println("[INFO] Tahan BOOT 2 dtk = Reset Latch | Tahan BOOT 6 dtk = Buka Portal Wi-Fi");
 }
 
 void loop() {
   esp_task_wdt_reset();
   const uint32_t nowMs = millis();
 
-  cloud.maintainWifi(nowMs);
   sensors.tick(nowMs);
+  wifiPortal.tick(nowMs, sensors.latest(), evaluator.result(), relay.isRelayOn());
+  if (!wifiPortal.isWifiConnected()) {
+    cloud.markOffline();
+  }
 
-  // Tombol BOOT ditahan 2 detik untuk reset latch lokal saat pemeliharaan/offline
-  if (relay.checkLocalResetButton(nowMs)) {
+  // Tombol BOOT (GPIO0): tahan 2 dtk -> reset latch lokal; tahan 6 dtk -> buka Portal Wi-Fi
+  const BootButtonAction btnAct = relay.checkBootButton(nowMs);
+  if (btnAct == BootButtonAction::RESET_LATCH) {
     evaluator.resetLocalLatch();
     serverRelayCmd = false;
-    Serial.println("[LOCAL] Reset latch manual melalui tombol panel.");
+    Serial.println("[LOCAL] Reset latch manual melalui tombol BOOT (2 dtk).");
+  } else if (btnAct == BootButtonAction::OPEN_WIFI_PORTAL) {
+    wifiPortal.startPortal(nowMs);
+    lcdUi.showMessage("WIFI SETUP MODE", "AP:192.168.4.1");
   }
 
   bool urgentSend = false;
@@ -94,6 +106,9 @@ void loop() {
     if (ev.statusChanged || (nowMs - lastLogMs >= SEND_INTERVAL_MS)) {
       lastLogMs = nowMs;
       const SensorSample &s = sensors.latest();
+      const char *netStr = wifiPortal.isPortalActive()
+          ? "AP-SETUP"
+          : (cloud.isCloudHealthy() ? "CLOUD" : (wifiPortal.isWifiConnected() ? "WIFI" : "OFFLINE"));
       Serial.printf(
           "[%s%s] Flm:%3.0f%%(%.2fV) Smk:%3.0f%%(%.2fV)%s "
           "T:%.1fC[1:%s 2:%s](%+.1fC/m) RH:%.0f%% RL:%d NET:%s\n",
@@ -104,13 +119,12 @@ void loop() {
           s.aht1Ok ? String(s.temp1C, 1).c_str() : "NA",
           s.aht2Ok ? String(s.temp2C, 1).c_str() : "NA",
           s.tempRorCMin, s.humidityRh,
-          relay.isRelayOn() ? 1 : 0,
-          cloud.isCloudHealthy() ? "CLOUD" : (cloud.isWifiConnected() ? "WIFI" : "OFFLINE"));
+          relay.isRelayOn() ? 1 : 0, netStr);
     }
   }
 
   // Kirim pembacaan ke Supabase tiap 5 detik ATAU seketika saat status alarm berubah
-  if (urgentSend || (nowMs - lastSendMs >= SEND_INTERVAL_MS)) {
+  if (wifiPortal.isWifiConnected() && (urgentSend || (nowMs - lastSendMs >= SEND_INTERVAL_MS))) {
     lastSendMs = nowMs;
     CloudSyncResponse sync = cloud.sendReading(sensors.latest());
     if (sync.ok) {
@@ -125,6 +139,7 @@ void loop() {
   }
 
   lcdUi.render(sensors.latest(), evaluator.result(), relay.isRelayOn(),
-               cloud.isWifiConnected(), cloud.isCloudHealthy(), nowMs);
-  relay.updateIndicators(evaluator.result().confirmed, nowMs);
+               wifiPortal.isWifiConnected(), cloud.isCloudHealthy(),
+               wifiPortal.isPortalActive(), nowMs);
+  relay.updateIndicators(evaluator.result().confirmed, wifiPortal.isPortalActive(), nowMs);
 }

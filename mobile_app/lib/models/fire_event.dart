@@ -37,7 +37,6 @@ class FireEvent {
 
   bool get needsAttention =>
       (newStatus == SystemStatus.kebakaran ||
-          newStatus == SystemStatus.waspada ||
           newStatus == SystemStatus.fault) &&
       !isAcknowledged;
 

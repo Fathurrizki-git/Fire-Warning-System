@@ -29,6 +29,15 @@ constexpr uint32_t MQ2_WARMUP_MS        = 15000; // Waktu pemanasan awal elemen 
 constexpr uint32_t HTTP_TIMEOUT_MS      = 4000;  // Batas waktu request HTTPS Supabase
 constexpr uint32_t WDT_TIMEOUT_SEC      = 15;    // Hardware Watchdog Timer (detik)
 
+// ---------------- Konfigurasi Wi-Fi Manager Portal ------
+constexpr const char *WIFI_AP_SSID      = "EFWS-DEVICE"; // Nama hotspot konfigurasi
+constexpr const char *WIFI_AP_PASS      = "12345678";                // Kosong = terbuka (atau >= 8 karakter)
+constexpr bool     WIFI_SAVE_CREDENTIALS  = false;  // false = tidak simpan Wi-Fi (restart langsung buka AP)
+constexpr uint32_t WIFI_PORTAL_AUTO_MS    = 25000;  // Buka AP otomatis jika gagal konek > 25 dtk
+constexpr uint32_t WIFI_PORTAL_TIMEOUT_MS = 180000; // Tutup AP otomatis setelah 3 mnt idle
+constexpr uint32_t BTN_RESET_LATCH_MS     = 2000;   // Tahan BOOT 2 dtk -> Reset Latch lokal
+constexpr uint32_t BTN_OPEN_PORTAL_MS     = 6000;   // Tahan BOOT 6 dtk -> Buka Portal Wi-Fi
+
 enum class SystemStatus : uint8_t {
   NORMAL = 0,
   WASPADA,

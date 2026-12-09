@@ -259,11 +259,39 @@ class TrendlinePlotArea extends StatelessWidget {
     return ((rawTarget / 10.0).ceil() * 10.0).toDouble();
   }
 
+  static DateTime _snapUpTo5Sec(DateTime dt) {
+    final l = dt.toLocal();
+    final rem = l.second % 5;
+    final addSec = (rem == 0 && l.millisecond == 0) ? 0 : (5 - rem);
+    return DateTime(l.year, l.month, l.day, l.hour, l.minute, l.second)
+        .add(Duration(seconds: addSec));
+  }
+
+  static DateTime _snapUpTo10Min(DateTime dt) {
+    final l = dt.toLocal();
+    final rem = l.minute % 10;
+    final needAdd = rem != 0 || l.second > 0 || l.millisecond > 0;
+    final addMin = needAdd ? (10 - rem) : 0;
+    return DateTime(l.year, l.month, l.day, l.hour, l.minute)
+        .add(Duration(minutes: addMin));
+  }
+
+  static DateTime _snapUpTo4Hours(DateTime dt) {
+    final l = dt.toLocal();
+    final rem = l.hour % 4;
+    final needAdd =
+        rem != 0 || l.minute > 0 || l.second > 0 || l.millisecond > 0;
+    final addHours = needAdd ? (4 - rem) : 0;
+    return DateTime(l.year, l.month, l.day, l.hour)
+        .add(Duration(hours: addHours));
+  }
+
   static (DateTime start, DateTime end, bool showDatesOnX) resolveWindow({
     required List<FireReading> readings,
     required TrendRangePreset preset,
     DateTime? customStart,
     DateTime? customEnd,
+    DateTime? now,
   }) {
     if (customStart != null && customEnd != null) {
       final safeEnd =
@@ -274,37 +302,28 @@ class TrendlinePlotArea extends StatelessWidget {
       return (customStart, safeEnd, spanDays);
     }
 
-    final DateTime anchorEnd = readings.isNotEmpty
-        ? readings.last.recordedAt.toLocal()
-        : DateTime.now();
+    // Batas waktu diselaraskan tepat ke kelipatan interval database (5 detik / 10 menit / 4 jam)
+    // agar jendela kurva tidak bergeser tiap 1 detik dan presisi dengan data yang tersimpan.
+    final DateTime rawNow = now ?? DateTime.now();
 
     switch (preset) {
       case TrendRangePreset.oneHour:
-        return (
-          anchorEnd.subtract(const Duration(hours: 1)),
-          anchorEnd,
-          false,
-        );
+        final end = _snapUpTo5Sec(rawNow);
+        return (end.subtract(const Duration(hours: 1)), end, false);
       case TrendRangePreset.oneDay:
-        return (
-          anchorEnd.subtract(const Duration(hours: 24)),
-          anchorEnd,
-          false,
-        );
+        final end = _snapUpTo10Min(rawNow);
+        return (end.subtract(const Duration(hours: 24)), end, false);
       case TrendRangePreset.oneMonth:
-        return (
-          anchorEnd.subtract(const Duration(days: 30)),
-          anchorEnd,
-          true,
-        );
+        final end = _snapUpTo4Hours(rawNow);
+        return (end.subtract(const Duration(days: 30)), end, true);
     }
   }
 
-  /// Membangun deret titik grafik pada rentang `[windowStart..windowEnd]`:
-  /// - Jika durasi ≤ 2 jam (`1 Hour`): menampilkan langsung seluruh sampel aktual
-  ///   resolusi **5 detik** (hingga ~720 titik/jam) pada posisi waktu presisinya.
-  /// - Jika durasi > 2 jam (`1 Day` / `1 Month`): meresample ke grid teragregasi
-  ///   supaya ribuan data harian/bulanan tetap ringan digambar.
+  /// Membangun deret titik grafik pada rentang `[windowStart..windowEnd]`
+  /// selaras dengan interval penyimpanan data di database:
+  /// - Durasi ≤ 2 jam (`1 Hour`): tiap **5 detik** (data aktual DB + titik `0` tiap 5 detik pada area kosong).
+  /// - Durasi > 2 jam s.d. 36 jam (`1 Day`): tiap **10 menit** (selaras `get_trend_readings('1d')`).
+  /// - Durasi > 36 jam (`1 Month`): tiap **4 jam** (selaras `get_trend_readings('1m')`).
   static List<ResampledTrendPoint> buildResampledSeries({
     required List<FireReading> readings,
     required SensorMetric metric,
@@ -331,30 +350,31 @@ class TrendlinePlotArea extends StatelessWidget {
       );
     }
 
-    final int bucketCount =
+    final int stepMs =
         windowEnd.difference(windowStart) <= const Duration(hours: 36)
-        ? 49 // Tiap 30 menit pada 24 jam
-        : 31; // Tiap 1 hari pada 30 hari
-    final double stepMs = totalMs / (bucketCount - 1);
-    final int halfSlotMs = max(60000, (stepMs * 0.62).round());
+        ? 10 * 60 * 1000 // Tiap 10 menit pada 24 jam (selaras RPC `1d`)
+        : 4 * 60 * 60 * 1000; // Tiap 4 jam pada 30 hari (selaras RPC `1m`)
+    final int bucketCount = max(2, (totalMs / stepMs).round() + 1);
 
     final sorted = readings
         .where((r) {
           final ms = r.recordedAt.millisecondsSinceEpoch;
-          return ms >= startMs - halfSlotMs && ms <= endMs + halfSlotMs;
+          return ms >= startMs && ms < endMs + stepMs;
         })
         .toList()
       ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
 
     final result = <ResampledTrendPoint>[];
     for (int i = 0; i < bucketCount; i++) {
-      final targetMs = startMs + (stepMs * i).round();
+      final targetMs = startMs + (stepMs * i);
       final targetTime = DateTime.fromMillisecondsSinceEpoch(targetMs);
-      final double normX = (i / (bucketCount - 1)) * kMaxAxisX;
+      final double normX =
+          (((targetMs - startMs) / totalMs) * kMaxAxisX).clamp(0.0, kMaxAxisX);
 
+      // Penempatan bin [targetMs .. targetMs + stepMs) persis seperti Postgres `date_bin`
       final inBucket = sorted.where((r) {
-        return (r.recordedAt.millisecondsSinceEpoch - targetMs).abs() <=
-            halfSlotMs;
+        final ms = r.recordedAt.millisecondsSinceEpoch;
+        return ms >= targetMs && ms < targetMs + stepMs;
       }).toList();
 
       if (inBucket.isEmpty) {
@@ -406,6 +426,7 @@ class TrendlinePlotArea extends StatelessWidget {
     required int endMs,
     required int totalMs,
   }) {
+    const int stepMs = 5000; // Interval penyimpanan data ESP32 = 5 detik
     const int offlineGapThresholdMs = 65000; // > 65 dtk dianggap jeda offline
 
     final inRange = readings
@@ -416,55 +437,38 @@ class TrendlinePlotArea extends StatelessWidget {
         .toList()
       ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
 
-    if (inRange.isEmpty) {
-      return [
-        ResampledTrendPoint(
-          x: 0.0,
-          timestamp: windowStart,
-          value: 0.0,
-          flameVolt: 0.0,
-          smokeVolt: 0.0,
-          hasData: false,
-        ),
-        ResampledTrendPoint(
-          x: kMaxAxisX,
-          timestamp: windowEnd,
-          value: 0.0,
-          flameVolt: 0.0,
-          smokeVolt: 0.0,
-          hasData: false,
-        ),
-      ];
-    }
-
     double toX(int ms) =>
         (((ms - startMs) / totalMs) * kMaxAxisX).clamp(0.0, kMaxAxisX);
 
     final points = <ResampledTrendPoint>[];
 
+    // Isi area kosong dengan titik `0.0` tepat pada kelipatan 5 detik
+    // (tanpa titik buatan ±1 detik) agar tetap bisa disentuh untuk melihat detailnya.
+    void addEmpty5SecPoints(int fromMs, int toMs) {
+      if (toMs < fromMs) return;
+      final int firstTick = ((fromMs + stepMs - 1) ~/ stepMs) * stepMs;
+      for (int t = firstTick; t <= toMs; t += stepMs) {
+        points.add(
+          ResampledTrendPoint(
+            x: toX(t),
+            timestamp: DateTime.fromMillisecondsSinceEpoch(t),
+            value: 0.0,
+            flameVolt: 0.0,
+            smokeVolt: 0.0,
+            hasData: false,
+          ),
+        );
+      }
+    }
+
+    if (inRange.isEmpty) {
+      addEmpty5SecPoints(startMs, endMs);
+      return points;
+    }
+
     final firstMs = inRange.first.recordedAt.millisecondsSinceEpoch;
     if (firstMs - startMs > offlineGapThresholdMs) {
-      points.add(
-        ResampledTrendPoint(
-          x: 0.0,
-          timestamp: windowStart,
-          value: 0.0,
-          flameVolt: 0.0,
-          smokeVolt: 0.0,
-          hasData: false,
-        ),
-      );
-      final preMs = max(startMs, firstMs - 1000);
-      points.add(
-        ResampledTrendPoint(
-          x: toX(preMs),
-          timestamp: DateTime.fromMillisecondsSinceEpoch(preMs),
-          value: 0.0,
-          flameVolt: 0.0,
-          smokeVolt: 0.0,
-          hasData: false,
-        ),
-      );
+      addEmpty5SecPoints(startMs, firstMs - stepMs);
     }
 
     for (int i = 0; i < inRange.length; i++) {
@@ -474,28 +478,7 @@ class TrendlinePlotArea extends StatelessWidget {
       if (i > 0) {
         final prevMs = inRange[i - 1].recordedAt.millisecondsSinceEpoch;
         if (ms - prevMs > offlineGapThresholdMs) {
-          final dropAfterPrev = prevMs + 1000;
-          final dropBeforeCurr = ms - 1000;
-          points.add(
-            ResampledTrendPoint(
-              x: toX(dropAfterPrev),
-              timestamp: DateTime.fromMillisecondsSinceEpoch(dropAfterPrev),
-              value: 0.0,
-              flameVolt: 0.0,
-              smokeVolt: 0.0,
-              hasData: false,
-            ),
-          );
-          points.add(
-            ResampledTrendPoint(
-              x: toX(dropBeforeCurr),
-              timestamp: DateTime.fromMillisecondsSinceEpoch(dropBeforeCurr),
-              value: 0.0,
-              flameVolt: 0.0,
-              smokeVolt: 0.0,
-              hasData: false,
-            ),
-          );
+          addEmpty5SecPoints(prevMs + stepMs, ms - stepMs);
         }
       }
 
@@ -513,27 +496,7 @@ class TrendlinePlotArea extends StatelessWidget {
 
     final lastMs = inRange.last.recordedAt.millisecondsSinceEpoch;
     if (endMs - lastMs > offlineGapThresholdMs) {
-      final postMs = min(endMs, lastMs + 1000);
-      points.add(
-        ResampledTrendPoint(
-          x: toX(postMs),
-          timestamp: DateTime.fromMillisecondsSinceEpoch(postMs),
-          value: 0.0,
-          flameVolt: 0.0,
-          smokeVolt: 0.0,
-          hasData: false,
-        ),
-      );
-      points.add(
-        ResampledTrendPoint(
-          x: kMaxAxisX,
-          timestamp: windowEnd,
-          value: 0.0,
-          flameVolt: 0.0,
-          smokeVolt: 0.0,
-          hasData: false,
-        ),
-      );
+      addEmpty5SecPoints(lastMs + stepMs, endMs);
     }
 
     return points;
@@ -541,15 +504,6 @@ class TrendlinePlotArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (readings.isEmpty) {
-      return const Center(
-        child: Text(
-          'Belum ada data rekaman sensor.',
-          style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-        ),
-      );
-    }
-
     final (winStart, winEnd, showDateAxis) = resolveWindow(
       readings: readings,
       preset: rangePreset,
@@ -577,12 +531,21 @@ class TrendlinePlotArea extends StatelessWidget {
         : computeAutoMaxY(activeValues, metric);
 
     final double intervalY = (resolvedMaxY - minY) / 4.0;
-    final bool isDense5Sec = series.length > 60;
+    final bool isDense5Sec =
+        winEnd.difference(winStart) <= const Duration(hours: 2);
 
-    final spots = <FlSpot>[
-      for (int i = 0; i < series.length; i++)
-        FlSpot(series[i].x, series[i].value.clamp(minY, resolvedMaxY)),
-    ];
+    // Seluruh titik (termasuk kurva 0 saat belum ada data) tetap berbentuk FlSpot aktif
+    // agar kurva 0 tetap bisa disentuh untuk melihat detail waktunya.
+    // Titik kecil hanya digambar pada data asli (`hasData == true`).
+    final spots = <FlSpot>[];
+    final dataSpotsWithDots = <FlSpot>{};
+    for (final pt in series) {
+      final spot = FlSpot(pt.x, pt.value.clamp(minY, resolvedMaxY));
+      spots.add(spot);
+      if (pt.hasData) {
+        dataSpotsWithDots.add(spot);
+      }
+    }
 
     final int winStartMs = winStart.millisecondsSinceEpoch;
     final int winTotalMs = max(
@@ -750,30 +713,40 @@ class TrendlinePlotArea extends StatelessWidget {
               },
             ),
           ),
-          lineBarsData: [
-            LineChartBarData(
-              spots: spots,
-              isCurved: !isDense5Sec,
-              curveSmoothness: 0.28,
-              preventCurveOverShooting: true,
-              color: const Color(0xFF111827),
-              barWidth: isDense5Sec ? 1.65 : 2.0,
-              dotData: const FlDotData(show: false),
-              belowBarData: BarAreaData(
-                show: true,
-                gradient: const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Color(0xE60F172A),
-                    Color(0x80334155),
-                    Color(0x0594A3B8),
-                  ],
-                  stops: [0.0, 0.58, 1.0],
-                ),
-              ),
-            ),
-          ],
+          lineBarsData: spots.isEmpty
+              ? const <LineChartBarData>[]
+              : [
+                  LineChartBarData(
+                    spots: spots,
+                    isCurved: false,
+                    color: const Color(0xFF111827),
+                    barWidth: isDense5Sec ? 1.5 : 1.9,
+                    dotData: FlDotData(
+                      show: dataSpotsWithDots.isNotEmpty,
+                      checkToShowDot: (spot, _) =>
+                          dataSpotsWithDots.contains(spot),
+                      getDotPainter: (_, _, _, _) => FlDotCirclePainter(
+                        radius: isDense5Sec ? 1.5 : 2.1,
+                        color: const Color(0xFF111827),
+                        strokeWidth: isDense5Sec ? 0.4 : 0.8,
+                        strokeColor: Colors.white,
+                      ),
+                    ),
+                    belowBarData: BarAreaData(
+                      show: true,
+                      gradient: const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0xE60F172A),
+                          Color(0x80334155),
+                          Color(0x0594A3B8),
+                        ],
+                        stops: [0.0, 0.58, 1.0],
+                      ),
+                    ),
+                  ),
+                ],
         ),
       ),
     );

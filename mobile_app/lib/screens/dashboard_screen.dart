@@ -10,6 +10,7 @@ import '../models/fire_device.dart';
 import '../models/fire_reading.dart';
 import '../providers/fire_system_provider.dart';
 import '../widgets/acknowledge_popup_dialog.dart';
+import '../widgets/force_relay_popup_dialog.dart';
 import '../widgets/state_banners.dart';
 import '../widgets/trendline_chart_card.dart';
 
@@ -87,7 +88,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 onOpenActiveAlarm:
                     activeAlarm != null &&
                         (activeAlarm.newStatus == SystemStatus.kebakaran ||
-                            activeAlarm.newStatus == SystemStatus.waspada)
+                            activeAlarm.newStatus == SystemStatus.fault)
                     ? () => showAcknowledgePopup(
                         context,
                         event: activeAlarm,
@@ -161,7 +162,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   setState(() => _activeMetricIndex = idx);
                 }
               },
-              readings: state.readingsHistory,
+              readings: state.readingsForPreset(TrendRangePreset.oneHour),
               thresholds: device.thresholds,
             ),
           ],
@@ -473,11 +474,30 @@ class _SensorsOverviewCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 7),
 
-                // Kanan: Kotak RELAY untuk mengetahui status Relay ON atau OFF
+                // Kanan: Kotak RELAY (klik untuk membuka pop-up Force Relay)
                 Expanded(
                   child: _RelayIndicatorCard(
                     isRelayOn: device.isRelayOn,
+                    isRelayForced: device.isRelayForced,
                     isDeviceOffline: device.status == SystemStatus.offline,
+                    onTap: () {
+                      if (device.status == SystemStatus.offline) {
+                        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Perangkat ESP32 sedang offline. Force Relay tidak dapat dijalankan.',
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      showForceRelayPopup(
+                        context,
+                        device: device,
+                        reading: reading,
+                      );
+                    },
                   ),
                 ),
               ],
@@ -648,14 +668,18 @@ class _SensorStatusBox extends StatelessWidget {
   }
 }
 
-/// Kotak indikator status aktuator Relay (GPIO26) di sebelah kanan Humidity.
+/// Kotak indikator & kontrol Force Relay (GPIO26) di sebelah kanan Humidity.
 class _RelayIndicatorCard extends StatelessWidget {
   final bool isRelayOn;
+  final bool isRelayForced;
   final bool isDeviceOffline;
+  final VoidCallback onTap;
 
   const _RelayIndicatorCard({
     required this.isRelayOn,
+    required this.isRelayForced,
     required this.isDeviceOffline,
+    required this.onTap,
   });
 
   @override
@@ -677,73 +701,96 @@ class _RelayIndicatorCard extends StatelessWidget {
                   end: Alignment.bottomCenter,
                   colors: [Color(0xFF334155), Color(0xFF1B2338)],
                 ));
+    final radius = BorderRadius.circular(12);
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(8, 9, 8, 8),
+    return DecoratedBox(
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.58),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.borderSlate, width: 1.0),
+        borderRadius: radius,
+        border: Border.all(
+          color: (!isDeviceOffline && isRelayForced)
+              ? SystemStatus.kebakaran.primaryColor
+              : AppTheme.borderSlate,
+          width: (!isDeviceOffline && isRelayForced) ? 1.4 : 1.0,
+        ),
       ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-            decoration: BoxDecoration(
-              color: const Color(0xFF334155),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Text(
-              'RELAY',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.3,
-                color: Colors.white,
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOutCubic,
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
-            decoration: BoxDecoration(
-              gradient: boxGradient,
-              borderRadius: BorderRadius.circular(8),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.12),
-                  blurRadius: 4,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(boxIcon, size: 13.5, color: Colors.white),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      boxLabel,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11.5,
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 9, 8, 8),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF334155),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Text(
+                      'RELAY',
+                      style: TextStyle(
+                        fontSize: 11,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.3,
+                        color: Colors.white,
                       ),
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 300),
+                    curve: Curves.easeOutCubic,
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 9,
+                      horizontal: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      gradient: boxGradient,
+                      borderRadius: BorderRadius.circular(8),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.12),
+                          blurRadius: 4,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(boxIcon, size: 13.5, color: Colors.white),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              boxLabel,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }

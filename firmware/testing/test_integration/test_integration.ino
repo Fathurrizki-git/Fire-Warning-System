@@ -121,13 +121,14 @@ void loop() {
         activeSample.tempRorCMin  = 8.5f;
         activeSample.humidityRh   = 35.0f;
       } else {
-        activeSample.flameVolt    = 3.25f;
+        // Hanya 1 sensor melewati ambang (Smoke 35% >= 30%) agar trigCount == 1 -> WASPADA
+        activeSample.flameVolt    = 3.30f;
         activeSample.smokeVolt    = 1.75f;
-        activeSample.temp1C       = 56.5f;
-        activeSample.temp2C       = 54.0f;
-        activeSample.temperatureC = 56.5f;
-        activeSample.tempRorCMin  = 6.4f;
-        activeSample.humidityRh   = 52.0f;
+        activeSample.temp1C       = 46.0f;
+        activeSample.temp2C       = 45.2f;
+        activeSample.temperatureC = 46.0f;
+        activeSample.tempRorCMin  = 0.5f;
+        activeSample.humidityRh   = 55.0f;
       }
     } else if (simMode != 0) {
       simMode = 0;

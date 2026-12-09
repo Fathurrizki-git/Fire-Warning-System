@@ -7,6 +7,7 @@ import '../core/system_status.dart';
 import '../models/fire_device.dart';
 import '../providers/fire_system_provider.dart';
 import '../services/push_notification_service.dart';
+import '../widgets/report_export_card.dart';
 import '../widgets/state_banners.dart';
 import '../widgets/status_badge.dart';
 
@@ -309,28 +310,54 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
       _populateFields(device);
     }
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (state.hasNoInternet || device.status == SystemStatus.offline) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: SystemConditionBanners(
-                hasNoInternet: state.hasNoInternet,
-                deviceStatus: device.status,
-                lastSeenAt: device.lastSeenAt,
-                activeAlarmEvent: null,
-                onRefreshInternet: notifier.refreshConnection,
+    return RefreshIndicator(
+      color: AppTheme.navyDark,
+      onRefresh: notifier.refreshConnection,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (state.hasNoInternet ||
+                device.status == SystemStatus.offline) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: SystemConditionBanners(
+                  hasNoInternet: state.hasNoInternet,
+                  deviceStatus: device.status,
+                  lastSeenAt: device.lastSeenAt,
+                  activeAlarmEvent: null,
+                  onRefreshInternet: notifier.refreshConnection,
+                ),
               ),
-            ),
-            const SizedBox(height: 10),
-          ],
+              const SizedBox(height: 10),
+            ],
 
-          if (state.hasNoInternet)
-            const OfflineOnlyIndicatorCard()
-          else ...[
+            if (state.hasNoInternet)
+              const OfflineOnlyIndicatorCard()
+            else if (state.isLoading)
+              Container(
+                height: 320,
+                decoration: AppTheme.panelBoxDecoration(radius: 16),
+                child: const Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircularProgressIndicator(color: AppTheme.navyDark),
+                      SizedBox(height: 12),
+                      Text(
+                        'Memuat pengaturan perangkat...',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.navyDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else ...[
             // 1. Kartu Informasi Status Perangkat
             Container(
               padding: const EdgeInsets.all(14),
@@ -411,7 +438,11 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
             ),
             const SizedBox(height: 12),
 
-          // 2. Kartu Pengaturan Ambang Setiap Sensor
+            // 2. Kartu Export Report (CSV)
+            const ReportExportCard(),
+            const SizedBox(height: 12),
+
+          // 3. Kartu Pengaturan Ambang Setiap Sensor
           Container(
             padding: const EdgeInsets.all(14),
             decoration: AppTheme.panelBoxDecoration(radius: 16),
@@ -639,6 +670,7 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
           ),
           ],
         ],
+      ),
       ),
     );
   }

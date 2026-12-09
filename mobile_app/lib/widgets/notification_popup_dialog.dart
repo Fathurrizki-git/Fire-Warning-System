@@ -39,7 +39,7 @@ Future<void> showNotificationPopup(BuildContext context) {
   );
 }
 
-enum _PopupFilter { all, unacknowledged, kebakaran, waspada }
+enum _PopupFilter { all, unacknowledged, kebakaran, fault, waspada }
 
 class NotificationPopupDialog extends ConsumerStatefulWidget {
   const NotificationPopupDialog({super.key});
@@ -87,6 +87,8 @@ class _NotificationPopupDialogState
                     return e.needsAttention;
                   case _PopupFilter.kebakaran:
                     return e.newStatus == SystemStatus.kebakaran;
+                  case _PopupFilter.fault:
+                    return e.newStatus == SystemStatus.fault;
                   case _PopupFilter.waspada:
                     return e.newStatus == SystemStatus.waspada;
                 }
@@ -182,6 +184,8 @@ class _NotificationPopupDialogState
                       ),
                       const SizedBox(width: 6),
                       _filterPill('KEBAKARAN', _PopupFilter.kebakaran),
+                      const SizedBox(width: 6),
+                      _filterPill('FAULT', _PopupFilter.fault),
                       const SizedBox(width: 6),
                       _filterPill('WASPADA', _PopupFilter.waspada),
                     ],
@@ -318,7 +322,11 @@ class _PopupEventItem extends StatelessWidget {
     final urgent = event.needsAttention;
     final String bodyText = event.newStatus == SystemStatus.kebakaran
         ? 'Kebakaran terdeteksi'
-        : event.triggerReason;
+        : (event.newStatus == SystemStatus.fault
+              ? 'Gangguan sensor terdeteksi'
+              : event.triggerReason);
+    final bool showAckRecord =
+        event.isAcknowledged && event.newStatus != SystemStatus.waspada;
     final radius = BorderRadius.circular(14);
 
     return DecoratedBox(
@@ -386,7 +394,7 @@ class _PopupEventItem extends StatelessWidget {
                       _chip('Hum ${event.humidity.toStringAsFixed(0)}%'),
                     ],
                   ),
-                  if (event.isAcknowledged) ...[
+                  if (showAckRecord) ...[
                     const SizedBox(height: 8),
                     Container(
                       width: double.infinity,

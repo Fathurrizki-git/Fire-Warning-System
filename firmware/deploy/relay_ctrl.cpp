@@ -17,11 +17,12 @@ void RelayController::setRelay(bool on) {
                 PIN_RELAY, on ? "ON" : "OFF", level == HIGH ? "HIGH" : "LOW");
 }
 
-void RelayController::updateIndicators(SystemStatus st, uint32_t nowMs) {
+void RelayController::updateIndicators(SystemStatus st, bool portalActive, uint32_t nowMs) {
   uint32_t period = 1200;
   if (st == SystemStatus::KEBAKARAN)    period = 150;
   else if (st == SystemStatus::WASPADA) period = 400;
   else if (st == SystemStatus::FAULT)   period = 700;
+  else if (portalActive)                period = 250; // Kedip cepat halus penanda mode setup AP
 
   if (nowMs - _lastLedMs >= period) {
     _lastLedMs = nowMs;
@@ -30,16 +31,23 @@ void RelayController::updateIndicators(SystemStatus st, uint32_t nowMs) {
   }
 }
 
-bool RelayController::checkLocalResetButton(uint32_t nowMs) {
+BootButtonAction RelayController::checkBootButton(uint32_t nowMs) {
   if (digitalRead(PIN_RESET_BTN) == LOW) {
     if (_btnPressMs == 0) _btnPressMs = nowMs;
-    if (!_btnHandled && (nowMs - _btnPressMs >= 2000)) {
-      _btnHandled = true;
-      return true;
+    const uint32_t heldMs = nowMs - _btnPressMs;
+
+    if (!_resetFired && heldMs >= BTN_RESET_LATCH_MS) {
+      _resetFired = true;
+      return BootButtonAction::RESET_LATCH;
+    }
+    if (!_portalFired && heldMs >= BTN_OPEN_PORTAL_MS) {
+      _portalFired = true;
+      return BootButtonAction::OPEN_WIFI_PORTAL;
     }
   } else {
-    _btnPressMs = 0;
-    _btnHandled = false;
+    _btnPressMs  = 0;
+    _resetFired  = false;
+    _portalFired = false;
   }
-  return false;
+  return BootButtonAction::NONE;
 }

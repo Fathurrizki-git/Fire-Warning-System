@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -35,6 +36,8 @@ class FireSystemState {
 
   final FireReading? latestReading;
   final List<FireReading> readingsHistory;
+  final List<FireReading> readings1Day;
+  final List<FireReading> readings1Month;
   final List<FireEvent> events;
 
   const FireSystemState({
@@ -47,8 +50,44 @@ class FireSystemState {
     this.isAutoTickRunning = false,
     required this.latestReading,
     required this.readingsHistory,
+    this.readings1Day = const [],
+    this.readings1Month = const [],
     required this.events,
   });
+
+  /// Mengambil daftar pembacaan bersih sesuai rentang grafik agar hasil agregasi
+  /// `1 Day` (10 mnt) dan `1 Month` (4 jam) tidak tercampur ke `1 Hour` (5 dtk).
+  List<FireReading> readingsForPreset(TrendRangePreset preset) {
+    switch (preset) {
+      case TrendRangePreset.oneHour:
+        return readingsHistory;
+      case TrendRangePreset.oneDay:
+        return readings1Day.isNotEmpty || !isUsingDummyMode
+            ? readings1Day
+            : readingsHistory;
+      case TrendRangePreset.oneMonth:
+        return readings1Month.isNotEmpty || !isUsingDummyMode
+            ? readings1Month
+            : readingsHistory;
+    }
+  }
+
+  /// Memilih sumber data yang paling tepat untuk filter rentang kustom.
+  List<FireReading> readingsForCustomWindow(DateTime start, DateTime end) {
+    final now = DateTime.now();
+    if (end.difference(start) <= const Duration(hours: 2) &&
+        start.isAfter(now.subtract(const Duration(minutes: 65)))) {
+      return readingsHistory;
+    }
+    if (start.isAfter(now.subtract(const Duration(hours: 25)))) {
+      return readings1Day.isNotEmpty || !isUsingDummyMode
+          ? readings1Day
+          : readingsHistory;
+    }
+    return readings1Month.isNotEmpty || !isUsingDummyMode
+        ? readings1Month
+        : readingsHistory;
+  }
 
   /// Bernilai `true` bila Mode Simulasi diaktifkan manual ATAU kredensial Supabase belum diisi.
   bool get isUsingDummyMode => isSimulationMode || !AppEnv.isSupabaseConfigured;
@@ -83,6 +122,20 @@ class FireSystemState {
     }
     return false;
   }
+
+  bool get hasUnacknowledgedFaultAlarm {
+    for (final evt in events) {
+      if (evt.deviceId == selectedDeviceId &&
+          evt.newStatus == SystemStatus.fault &&
+          !evt.isAcknowledged) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool get hasUnacknowledgedUrgentAlarm =>
+      hasUnacknowledgedFireAlarm || hasUnacknowledgedFaultAlarm;
 
   int get unacknowledgedCount {
     return events
@@ -121,6 +174,8 @@ class FireSystemState {
     FireReading? latestReading,
     bool clearLatestReading = false,
     List<FireReading>? readingsHistory,
+    List<FireReading>? readings1Day,
+    List<FireReading>? readings1Month,
     List<FireEvent>? events,
   }) {
     return FireSystemState(
@@ -135,6 +190,8 @@ class FireSystemState {
           ? null
           : (latestReading ?? this.latestReading),
       readingsHistory: readingsHistory ?? this.readingsHistory,
+      readings1Day: readings1Day ?? this.readings1Day,
+      readings1Month: readings1Month ?? this.readings1Month,
       events: events ?? this.events,
     );
   }
@@ -142,10 +199,15 @@ class FireSystemState {
 
 class FireSystemNotifier extends Notifier<FireSystemState> {
   static const int _maxHistoryPoints = 1000; // Mencakup > 1 jam penuh @ 5 detik (720 titik) + ringkasan
+  static const Duration _liveQueryTimeout = Duration(seconds: 4);
+  static const Duration _initQueryTimeout = Duration(seconds: 7);
 
   Timer? _tickTimer;
   Timer? _livePollTimer;
+  Timer? _connectivityTimer;
   bool _isPollingLive = false;
+  bool _isCheckingConnectivity = false;
+  int _consecutiveNetworkFailures = 0;
   RealtimeChannel? _realtimeChannel;
   final Random _rng = Random(42);
   int _idCounter = 1200;
@@ -155,6 +217,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     ref.onDispose(() {
       _tickTimer?.cancel();
       _livePollTimer?.cancel();
+      _connectivityTimer?.cancel();
       if (_realtimeChannel != null && AppEnv.isSupabaseConfigured) {
         Supabase.instance.client.removeChannel(_realtimeChannel!);
       }
@@ -227,7 +290,90 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     }
 
     state = state.copyWith(isLoading: true, hasNoInternet: false);
-    await _initializeSupabaseLive();
+    await _initializeSupabaseLive(showMinimumLoading: true);
+  }
+
+  /// Mengecek konektivitas ke host Supabase segera (dipicu saat aplikasi resume,
+  /// WebSocket Realtime putus, atau watchdog berkala tiap 2 detik).
+  Future<void> checkConnectivityNow() async {
+    if (state.isSimulationMode ||
+        !AppEnv.isSupabaseConfigured ||
+        state.isLoading ||
+        _isCheckingConnectivity) {
+      return;
+    }
+
+    _isCheckingConnectivity = true;
+    try {
+      final reachable = await _hasHostConnectivity();
+      if (state.isSimulationMode) return;
+
+      if (!reachable) {
+        if (!state.hasNoInternet) {
+          state = state.copyWith(hasNoInternet: true);
+        }
+        return;
+      }
+
+      // Jika sebelumnya offline dan kini koneksi kembali tersedia -> sinkron ulang otomatis
+      if (state.hasNoInternet) {
+        _consecutiveNetworkFailures = 0;
+        await _initializeSupabaseLive();
+      }
+    } finally {
+      _isCheckingConnectivity = false;
+    }
+  }
+
+  Future<bool> _hasHostConnectivity() async {
+    if (kIsWeb) return true;
+    final host = Uri.tryParse(AppEnv.supabaseUrl)?.host;
+    if (host == null || host.isEmpty) return true;
+    try {
+      final result = await InternetAddress.lookup(
+        host,
+      ).timeout(const Duration(seconds: 2));
+      return result.isNotEmpty && result.first.rawAddress.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static bool isImmediateNetworkError(Object error) {
+    if (error is SocketException) return true;
+    final msg = error.toString().toLowerCase();
+    return msg.contains('socketexception') ||
+        msg.contains('failed host lookup') ||
+        msg.contains('network is unreachable') ||
+        msg.contains('no address associated with hostname') ||
+        msg.contains('connection refused') ||
+        msg.contains('connection reset') ||
+        msg.contains('connection closed') ||
+        msg.contains('software caused connection abort') ||
+        msg.contains('clientexception');
+  }
+
+  /// Memproses error jaringan pada sinkronisasi Live:
+  /// - Error jaringan langsung (`SocketException`/`ClientException`): segera tampilkan `hasNoInternet = true`.
+  /// - `TimeoutException`: setelah 2 kali berturut-turut gagal, tampilkan `hasNoInternet = true`.
+  @visibleForTesting
+  void handleLiveNetworkError(Object error) {
+    if (state.isSimulationMode) return;
+
+    if (isImmediateNetworkError(error)) {
+      _consecutiveNetworkFailures++;
+      if (!state.hasNoInternet) {
+        state = state.copyWith(hasNoInternet: true);
+      }
+      return;
+    }
+
+    if (error is TimeoutException) {
+      _consecutiveNetworkFailures++;
+      if (_consecutiveNetworkFailures >= 2 && !state.hasNoInternet) {
+        state = state.copyWith(hasNoInternet: true);
+      }
+    }
   }
 
   Future<void> _unsubscribeRealtime() async {
@@ -240,16 +386,23 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     }
   }
 
-  Future<void> _initializeSupabaseLive() async {
+  Future<void> _initializeSupabaseLive({
+    bool showMinimumLoading = false,
+  }) async {
     if (state.isSimulationMode) return;
+    final startedAt = DateTime.now();
     try {
       final supabase = Supabase.instance.client;
 
       final devRows = await supabase
           .from('fire_devices')
           .select()
-          .order('created_at', ascending: true);
-      final thrRows = await supabase.from('device_thresholds').select();
+          .order('created_at', ascending: true)
+          .timeout(_initQueryTimeout);
+      final thrRows = await supabase
+          .from('device_thresholds')
+          .select()
+          .timeout(_initQueryTimeout);
 
       final thrByDevice = <String, SensorThresholds>{};
       for (final row in thrRows) {
@@ -279,11 +432,22 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
         devicesList: loadedDevices,
       );
 
+      _consecutiveNetworkFailures = 0;
       _subscribeSupabaseRealtime();
       _startLive5sPolling();
     } catch (e) {
       debugPrint('Gagal memuat data awal Supabase: $e');
+      if (showMinimumLoading) {
+        final elapsed = DateTime.now().difference(startedAt);
+        if (elapsed < const Duration(milliseconds: 350)) {
+          await Future<void>.delayed(
+            const Duration(milliseconds: 350) - elapsed,
+          );
+        }
+      }
+      if (state.isSimulationMode) return;
       state = state.copyWith(isLoading: false, hasNoInternet: true);
+      _startLive5sPolling();
     }
   }
 
@@ -299,48 +463,58 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
         .select()
         .eq('device_id', deviceId)
         .order('recorded_at', ascending: false)
-        .limit(1);
+        .limit(1)
+        .timeout(_initQueryTimeout);
 
-    final trend1m = await supabase.rpc(
-      'get_trend_readings',
-      params: {'p_device_id': deviceId, 'p_range': '1m'},
-    );
-    final trend1d = await supabase.rpc(
-      'get_trend_readings',
-      params: {'p_device_id': deviceId, 'p_range': '1d'},
-    );
-    final trend1h = await supabase.rpc(
-      'get_trend_readings',
-      params: {'p_device_id': deviceId, 'p_range': '1h'},
-    );
+    final trend1m = await supabase
+        .rpc(
+          'get_trend_readings',
+          params: {'p_device_id': deviceId, 'p_range': '1m'},
+        )
+        .timeout(_initQueryTimeout);
+    final trend1d = await supabase
+        .rpc(
+          'get_trend_readings',
+          params: {'p_device_id': deviceId, 'p_range': '1d'},
+        )
+        .timeout(_initQueryTimeout);
+    final trend1h = await supabase
+        .rpc(
+          'get_trend_readings',
+          params: {'p_device_id': deviceId, 'p_range': '1h'},
+        )
+        .timeout(_initQueryTimeout);
 
-    final mergedMap = <String, FireReading>{};
-    for (final listResp in [trend1m, trend1d, trend1h]) {
+    List<FireReading> parseRpcList(dynamic listResp) {
+      final out = <FireReading>[];
       if (listResp is List) {
         for (final item in listResp) {
           if (item is Map<String, dynamic>) {
-            final r = FireReading.fromJson(item);
-            final key = '${r.recordedAt.millisecondsSinceEpoch}-${r.id}';
-            mergedMap[key] = r;
+            out.add(FireReading.fromJson(item));
           }
         }
       }
+      out.sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
+      return out;
     }
 
-    final mergedReadings = mergedMap.values.toList()
-      ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
+    final readings1h = parseRpcList(trend1h);
+    final readings1d = parseRpcList(trend1d);
+    final readings1m = parseRpcList(trend1m);
 
     FireReading? latestReading;
     if (latestRows.isNotEmpty) {
       latestReading = FireReading.fromJson(latestRows.first);
-      if (mergedReadings.isEmpty ||
-          mergedReadings.last.recordedAt.isBefore(latestReading.recordedAt)) {
-        mergedReadings.add(latestReading);
+      final cutoff1h = DateTime.now().subtract(const Duration(minutes: 62));
+      if (latestReading.recordedAt.isAfter(cutoff1h) &&
+          !readings1h.any((r) => r.id == latestReading!.id)) {
+        readings1h.add(latestReading);
+        readings1h.sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
       }
     }
 
-    if (mergedReadings.length > _maxHistoryPoints) {
-      mergedReadings.removeRange(0, mergedReadings.length - _maxHistoryPoints);
+    if (readings1h.length > _maxHistoryPoints) {
+      readings1h.removeRange(0, readings1h.length - _maxHistoryPoints);
     }
 
     final eventRows = await supabase
@@ -348,7 +522,8 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
         .select()
         .eq('device_id', deviceId)
         .order('created_at', ascending: false)
-        .limit(50);
+        .limit(50)
+        .timeout(_initQueryTimeout);
 
     final loadedEvents = eventRows
         .map<FireEvent>((row) => FireEvent.fromJson(row))
@@ -359,38 +534,59 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       selectedDeviceId: deviceId,
       isLoading: false,
       hasNoInternet: false,
-      isEmptyState: latestReading == null && mergedReadings.isEmpty,
+      isEmptyState:
+          latestReading == null &&
+          readings1h.isEmpty &&
+          readings1d.isEmpty &&
+          readings1m.isEmpty,
       latestReading: latestReading,
       clearLatestReading: latestReading == null,
-      readingsHistory: mergedReadings,
+      readingsHistory: readings1h,
+      readings1Day: readings1d,
+      readings1Month: readings1m,
       events: loadedEvents,
     );
   }
 
-  /// Sinkronisasi ringan setiap 5 detik pada Mode Live Supabase agar tidak ada
-  /// pembacaan 5-detikan yang terlewat bila jaringan WebSocket sempat berganti.
+  /// Sinkronisasi ringan setiap 5 detik + watchdog konektivitas tiap 2 detik
+  /// pada Mode Live Supabase agar internet mati di tengah sesi langsung terdeteksi.
   void _startLive5sPolling() {
     _livePollTimer?.cancel();
     _livePollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       _pollLatestSupabase5s();
+    });
+
+    _connectivityTimer?.cancel();
+    _connectivityTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      checkConnectivityNow();
     });
   }
 
   void _stopLivePolling() {
     _livePollTimer?.cancel();
     _livePollTimer = null;
+    _connectivityTimer?.cancel();
+    _connectivityTimer = null;
+    _consecutiveNetworkFailures = 0;
   }
 
   Future<void> _pollLatestSupabase5s() async {
     if (state.isSimulationMode ||
         !AppEnv.isSupabaseConfigured ||
         state.isLoading ||
-        _isPollingLive ||
-        state.selectedDeviceId == 'loading-device') {
+        _isPollingLive) {
+      return;
+    }
+
+    if (state.selectedDeviceId == 'loading-device') {
+      if (state.hasNoInternet) {
+        await checkConnectivityNow();
+      }
       return;
     }
 
     _isPollingLive = true;
+    final bool wasOffline = state.hasNoInternet;
     try {
       final supabase = Supabase.instance.client;
       final deviceId = state.selectedDeviceId;
@@ -399,16 +595,25 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           .from('fire_devices')
           .select()
           .eq('id', deviceId)
-          .limit(1);
+          .limit(1)
+          .timeout(_liveQueryTimeout);
 
       final recentRows = await supabase
           .from('fire_readings')
           .select()
           .eq('device_id', deviceId)
           .order('recorded_at', ascending: false)
-          .limit(6);
+          .limit(6)
+          .timeout(_liveQueryTimeout);
 
       if (state.isSimulationMode) return;
+      _consecutiveNetworkFailures = 0;
+
+      if (wasOffline) {
+        // Pulih dari putus koneksi: muat ulang penuh + sambung ulang Realtime
+        await _initializeSupabaseLive();
+        return;
+      }
 
       List<FireDevice> nextDevices = state.devices;
       if (devRows.isNotEmpty) {
@@ -428,20 +633,39 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
 
         final existingIds = state.readingsHistory.map((e) => e.id).toSet();
+        final cutoff1h = DateTime.now().subtract(const Duration(minutes: 62));
         final newOnes = incomingReadings
             .where((r) => !existingIds.contains(r.id))
             .toList();
 
         if (newOnes.isNotEmpty) {
-          final combined = [...state.readingsHistory, ...newOnes]
-            ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
-          if (combined.length > _maxHistoryPoints) {
-            combined.removeRange(0, combined.length - _maxHistoryPoints);
+          final latestIncoming = newOnes.last;
+          final combined1h = [
+            ...state.readingsHistory.where((r) => r.recordedAt.isAfter(cutoff1h)),
+            ...newOnes.where((r) => r.recordedAt.isAfter(cutoff1h)),
+          ]..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
+          if (combined1h.length > _maxHistoryPoints) {
+            combined1h.removeRange(0, combined1h.length - _maxHistoryPoints);
           }
+
+          final next1d = _appendNewerToSeries(state.readings1Day, latestIncoming);
+          final next1m = _appendNewerToSeries(
+            state.readings1Month,
+            latestIncoming,
+          );
+
           state = state.copyWith(
             devices: nextDevices,
-            latestReading: combined.last,
-            readingsHistory: combined,
+            latestReading:
+                (state.latestReading == null ||
+                    latestIncoming.recordedAt.isAfter(
+                      state.latestReading!.recordedAt,
+                    ))
+                ? latestIncoming
+                : state.latestReading,
+            readingsHistory: combined1h,
+            readings1Day: next1d,
+            readings1Month: next1m,
             isEmptyState: false,
             hasNoInternet: false,
           );
@@ -450,11 +674,26 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       }
 
       state = state.copyWith(devices: nextDevices, hasNoInternet: false);
-    } catch (_) {
-      // Abaikan kegagalan sesaat agar UI tetap tenang
+    } catch (e) {
+      debugPrint('Polling Supabase gagal: $e');
+      handleLiveNetworkError(e);
     } finally {
       _isPollingLive = false;
     }
+  }
+
+  List<FireReading> _appendNewerToSeries(
+    List<FireReading> current,
+    FireReading reading,
+  ) {
+    if (current.isEmpty) return [reading];
+    if (current.any((r) => r.id == reading.id)) return current;
+    if (!reading.recordedAt.isAfter(current.last.recordedAt)) return current;
+    final next = [...current, reading];
+    if (next.length > _maxHistoryPoints) {
+      next.removeRange(0, next.length - _maxHistoryPoints);
+    }
+    return next;
   }
 
   void _subscribeSupabaseRealtime() {
@@ -521,14 +760,24 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
             );
             if (alreadyExists) return;
 
-            final updatedHistory = [...state.readingsHistory, reading]
-              ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
+            final cutoff1h = DateTime.now().subtract(
+              const Duration(minutes: 62),
+            );
+            final updatedHistory = [
+              ...state.readingsHistory.where(
+                (r) => r.recordedAt.isAfter(cutoff1h),
+              ),
+              reading,
+            ]..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
             if (updatedHistory.length > _maxHistoryPoints) {
               updatedHistory.removeRange(
                 0,
                 updatedHistory.length - _maxHistoryPoints,
               );
             }
+
+            final next1d = _appendNewerToSeries(state.readings1Day, reading);
+            final next1m = _appendNewerToSeries(state.readings1Month, reading);
 
             final updatedDevices = state.devices.map((d) {
               if (d.id == reading.deviceId) {
@@ -546,6 +795,8 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
               devices: updatedDevices,
               latestReading: reading,
               readingsHistory: updatedHistory,
+              readings1Day: next1d,
+              readings1Month: next1m,
             );
           },
         )
@@ -570,7 +821,14 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
             state = state.copyWith(events: updatedEvents);
           },
         )
-        .subscribe();
+        .subscribe((status, [error]) {
+          if (state.isSimulationMode) return;
+          if (status == RealtimeSubscribeStatus.channelError ||
+              status == RealtimeSubscribeStatus.timedOut ||
+              status == RealtimeSubscribeStatus.closed) {
+            checkConnectivityNow();
+          }
+        });
   }
 
   FireSystemState _createInitialDummyState({bool enableSimFlag = true}) {
@@ -587,14 +845,22 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       lastSeenAt: now.subtract(const Duration(seconds: 2)),
     );
 
-    final List<FireReading> readings = [];
+    final List<FireReading> readings1m = [];
+    final List<FireReading> readings1d = [];
+    final List<FireReading> readings1h = [];
     int seq = 0;
 
-    // 1. Sampel historis 30 hari (tiap 1 hari di luar 24 jam terakhir)
-    for (int d = 30; d >= 2; d -= 1) {
-      final tSample = now.subtract(Duration(days: d));
-      final w = sin(d * 0.45) + cos(d * 0.2) * 0.5;
-      readings.add(
+    // 1. Sampel historis 30 hari (tiap 4 jam — selaras dengan `get_trend_readings('1m')`)
+    final DateTime anchor4h = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      (now.hour ~/ 4) * 4,
+    );
+    for (int h = 30 * 24; h >= 0; h -= 4) {
+      final tSample = anchor4h.subtract(Duration(hours: h));
+      final w = sin(h * 0.03) + cos(h * 0.015) * 0.5;
+      readings1m.add(
         FireReading(
           id: 'rd-m-${seq++}',
           deviceId: deviceId,
@@ -609,11 +875,18 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       );
     }
 
-    // 2. Sampel historis 24 jam (tiap 30 menit di luar 1 jam terakhir)
-    for (int m = 24 * 60; m >= 65; m -= 30) {
-      final tSample = now.subtract(Duration(minutes: m));
+    // 2. Sampel historis 24 jam (tiap 10 menit — selaras dengan `get_trend_readings('1d')`)
+    final DateTime anchor10m = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      now.hour,
+      (now.minute ~/ 10) * 10,
+    );
+    for (int m = 24 * 60; m >= 0; m -= 10) {
+      final tSample = anchor10m.subtract(Duration(minutes: m));
       final w = cos(m * 0.02) + sin(m * 0.035) * 0.45;
-      readings.add(
+      readings1d.add(
         FireReading(
           id: 'rd-d-${seq++}',
           deviceId: deviceId,
@@ -628,12 +901,20 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       );
     }
 
-    // 3. Sampel padat tiap 5 DETIK sepanjang 1 jam terakhir (720 titik @ 5 detik)
+    // 3. Sampel padat tiap 5 DETIK sepanjang 1 jam terakhir (721 titik @ 5 detik)
+    final DateTime anchor5s = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      now.hour,
+      now.minute,
+      (now.second ~/ 5) * 5,
+    );
     for (int s = 3600; s >= 0; s -= 5) {
-      final tSample = now.subtract(Duration(seconds: s));
+      final tSample = anchor5s.subtract(Duration(seconds: s));
       final w = sin(s * 0.0045) + cos(s * 0.0018) * 0.4;
       final micro = sin(s * 0.05) * 0.18;
-      readings.add(
+      readings1h.add(
         FireReading(
           id: 'rd-5s-${seq++}',
           deviceId: deviceId,
@@ -680,10 +961,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
         temperature: 56.4,
         humidity: 51.0,
         createdAt: now.subtract(const Duration(hours: 2, minutes: 28)),
-        acknowledgedAt: now.subtract(const Duration(hours: 2, minutes: 22)),
-        acknowledgedBy: 'Rizki (Teknisi Shift)',
-        ackNote:
-            'Sudah dicek koneksi terminasi busbar Panel Trafo 1 dengan thermogun, kondisi terkendali.',
       ),
       FireEvent(
         id: 'evt-1',
@@ -704,8 +981,10 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       devices: [device],
       selectedDeviceId: deviceId,
       isSimulationMode: enableSimFlag,
-      latestReading: readings.last,
-      readingsHistory: readings,
+      latestReading: readings1h.last,
+      readingsHistory: readings1h,
+      readings1Day: readings1d,
+      readings1Month: readings1m,
       events: initialEvents,
     );
   }
@@ -714,7 +993,10 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     if (deviceId == state.selectedDeviceId) return;
     if (!state.isUsingDummyMode) {
       state = state.copyWith(selectedDeviceId: deviceId, isLoading: true);
-      _loadDeviceDataFromSupabase(deviceId: deviceId);
+      _loadDeviceDataFromSupabase(deviceId: deviceId).catchError((Object e) {
+        debugPrint('Gagal memuat data perangkat terpilih: $e');
+        state = state.copyWith(isLoading: false, hasNoInternet: true);
+      });
     } else {
       state = state.copyWith(selectedDeviceId: deviceId);
     }
@@ -746,6 +1028,10 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           },
         );
       } catch (e) {
+        handleLiveNetworkError(e);
+        if (isImmediateNetworkError(e) || e is TimeoutException) {
+          return 'Koneksi internet tidak tersedia.';
+        }
         return 'Gagal menyimpan konfigurasi ke Supabase: $e';
       }
     }
@@ -801,10 +1087,12 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     final fSt = r.evaluateFlameStatus(t, SystemStatus.normal);
     final sSt = r.evaluateSmokeStatus(t, SystemStatus.normal);
     final tSt = r.evaluateTempStatus(t, SystemStatus.normal);
+    final hSt = r.evaluateHumidityStatus(t, SystemStatus.normal);
 
     if (fSt == SystemStatus.fault ||
         sSt == SystemStatus.fault ||
-        tSt == SystemStatus.fault) {
+        tSt == SystemStatus.fault ||
+        hSt == SystemStatus.fault) {
       return SystemStatus.fault;
     }
 
@@ -853,6 +1141,10 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           },
         );
       } catch (e) {
+        handleLiveNetworkError(e);
+        if (isImmediateNetworkError(e) || e is TimeoutException) {
+          return 'Koneksi internet tidak tersedia.';
+        }
         return 'Gagal mengirim Acknowledge ke server: $e';
       }
     }
@@ -875,20 +1167,38 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           e.newStatus == SystemStatus.kebakaran &&
           !e.isAcknowledged,
     );
+    final hasRemainingFault = updatedEvents.any(
+      (e) =>
+          e.deviceId == state.selectedDeviceId &&
+          e.newStatus == SystemStatus.fault &&
+          !e.isAcknowledged,
+    );
 
     final updatedDevices = state.devices.map((d) {
-      if (d.id == state.selectedDeviceId && !hasRemainingCritical) {
-        final nextStatus =
-            (state.isUsingDummyMode && d.status == SystemStatus.kebakaran)
-            ? SystemStatus.normal
-            : d.status;
-        return d.copyWith(
-          isLatched: false,
-          isRelayOn: false,
-          status: nextStatus,
-        );
+      if (d.id != state.selectedDeviceId) return d;
+
+      SystemStatus nextStatus = d.status;
+      bool nextLatched = d.isLatched;
+      bool nextRelay = d.isRelayOn;
+
+      if (!hasRemainingCritical) {
+        nextLatched = false;
+        nextRelay = d.isRelayForced;
+        if (state.isUsingDummyMode && nextStatus == SystemStatus.kebakaran) {
+          nextStatus = SystemStatus.normal;
+        }
       }
-      return d;
+      if (!hasRemainingFault &&
+          state.isUsingDummyMode &&
+          nextStatus == SystemStatus.fault) {
+        nextStatus = SystemStatus.normal;
+      }
+
+      return d.copyWith(
+        isLatched: nextLatched,
+        isRelayOn: nextRelay,
+        status: nextStatus,
+      );
     }).toList();
 
     state = state.copyWith(
@@ -981,8 +1291,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           status: SystemStatus.fault,
           recordedAt: now,
         );
-        reason =
-            'Gangguan sensor/ADC ADS1115 (0x48): pembacaan analog macet di 0,00 V.';
+        reason = 'Gangguan sensor terdeteksi';
         break;
 
       case SystemStatus.offline:
@@ -1017,7 +1326,9 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
 
     String? createdEventId;
     final updatedEvents = [...state.events];
-    if (prevStatus != nextStatus || nextStatus == SystemStatus.kebakaran) {
+    if (prevStatus != nextStatus ||
+        nextStatus == SystemStatus.kebakaran ||
+        nextStatus == SystemStatus.fault) {
       createdEventId = 'evt-$_idCounter';
       updatedEvents.insert(
         0,
@@ -1042,9 +1353,16 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
         body: 'Kebakaran terdeteksi',
         payload: createdEventId,
       );
+    } else if (createdEventId != null && nextStatus == SystemStatus.fault) {
+      PushNotificationService.instance.showForegroundAlarmNotification(
+        title: 'Gangguan Sensor - ${currentDevice.name}',
+        body: 'Gangguan sensor terdeteksi',
+        payload: createdEventId,
+      );
     }
 
-    final bool relayActive = nextStatus == SystemStatus.kebakaran;
+    final bool relayActive =
+        nextStatus == SystemStatus.kebakaran || currentDevice.isRelayForced;
     final updatedDevices = state.devices.map((d) {
       if (d.id == currentDevice.id) {
         return d.copyWith(
@@ -1095,11 +1413,70 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
   void toggleRelayManual(bool relayOn) {
     final updatedDevices = state.devices.map((d) {
       if (d.id == state.selectedDeviceId) {
-        return d.copyWith(isRelayOn: relayOn);
+        final effectiveOn =
+            relayOn || d.status == SystemStatus.kebakaran || d.isLatched;
+        return d.copyWith(isRelayForced: relayOn, isRelayOn: effectiveOn);
       }
       return d;
     }).toList();
     state = state.copyWith(devices: updatedDevices);
+  }
+
+  /// Mengirim perintah Force Relay ON / OFF ke server Supabase (`set_device_relay`)
+  /// atau menerapkannya langsung saat Simulation Mode aktif.
+  Future<String?> setForceRelay(bool enable) async {
+    if (state.hasNoInternet) {
+      return 'Koneksi internet tidak tersedia.';
+    }
+
+    final device = state.activeDevice;
+    if (device.status == SystemStatus.offline) {
+      return 'Perangkat ESP32 sedang offline.';
+    }
+    if (!enable &&
+        (device.status == SystemStatus.kebakaran || device.isLatched)) {
+      return 'Alarm kebakaran masih aktif. Lakukan Acknowledge terlebih dahulu untuk mematikan Relay.';
+    }
+
+    bool resolvedRelayOn = enable;
+    bool resolvedForced = enable;
+
+    if (!state.isUsingDummyMode) {
+      try {
+        final resp = await Supabase.instance.client
+            .rpc(
+              'set_device_relay',
+              params: {
+                'p_device_id': state.selectedDeviceId,
+                'p_is_relay_on': enable,
+              },
+            )
+            .timeout(_initQueryTimeout);
+        if (resp is Map) {
+          resolvedRelayOn = resp['is_relay_on'] == true;
+          resolvedForced = resp['is_relay_forced'] == true;
+        }
+      } catch (e) {
+        handleLiveNetworkError(e);
+        if (isImmediateNetworkError(e) || e is TimeoutException) {
+          return 'Koneksi internet tidak tersedia.';
+        }
+        return 'Gagal mengirim perintah Force Relay: $e';
+      }
+    }
+
+    final updatedDevices = state.devices.map((d) {
+      if (d.id == state.selectedDeviceId) {
+        return d.copyWith(
+          isRelayOn: resolvedRelayOn,
+          isRelayForced: resolvedForced,
+        );
+      }
+      return d;
+    }).toList();
+
+    state = state.copyWith(devices: updatedDevices);
+    return null;
   }
 
   void setNoInternet(bool value) =>
@@ -1108,6 +1485,7 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
   @visibleForTesting
   void debugSetStateForTest(FireSystemState nextState) {
     _stopAutoTick();
+    _stopLivePolling();
     state = nextState;
   }
 

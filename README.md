@@ -98,6 +98,8 @@ main/
 │   │   │   └── test_lcd.ino                              # Uji mandiri LCD I2C (auto-scan 0x27/0x3F)
 │   │   ├── test_relay/
 │   │   │   └── test_relay.ino                            # Uji mandiri aktuator Relay GPIO26 via Serial
+│   │   ├── test_supabase_dummy/
+│   │   │   └── test_supabase_dummy.ino                   # Uji kirim data dummy ESP32/NodeMCU -> Supabase & Aplikasi
 │   │   └── test_integration/                             # Uji integrasi keseluruhan lokal (modular C++)
 │   │       ├── test_integration.ino                      # Entry point integrasi + perintah simulasi Serial
 │   │       ├── config.h                                  # Pinout, alamat I2C, struktur data, & konstanta uji
@@ -107,13 +109,15 @@ main/
 │   │       └── lcd_ui.h / lcd_ui.cpp                     # Antarmuka LCD 16x2 / 20x4 bebas kedip (flicker-free)
 │   └── deploy/                                           # Folder firmware produksi terhubung Supabase
 │       ├── deploy.ino                                    # Entry point produksi, WDT 15 dtk, & orkestrasi cloud
-│       ├── config.h                                      # Konfigurasi pin, konstanta interval, & tipe data
-│       ├── secrets.h                                     # Kredensial Wi-Fi, Supabase, & kunci perangkat ESP32
-│       ├── sensors.h / sensors.cpp                       # Akuisisi sensor non-blocking + Rate-of-Rise 60 dtk
+│       ├── config.h                                      # Konfigurasi pin, konstanta interval, portal AP, & tipe data
+│       ├── secrets.h                                     # Kredensial fallback Wi-Fi, Supabase, & kunci perangkat ESP32
+│       ├── sensors.h / sensors.cpp                       # Akuisisi sensor non-blocking (ADS1115 + 2x AHT20) + RoR
 │       ├── evaluator.h / evaluator.cpp                   # Evaluasi alarm + persistensi NVS + sinkronisasi server
-│       ├── relay_ctrl.h / relay_ctrl.cpp                 # Driver Relay GPIO26 fail-safe + indikator LED/tombol
-│       ├── lcd_ui.h / lcd_ui.cpp                         # Tampilan LCD real-time (status, relay, jaringan, sensor)
-│       └── supabase_client.h / supabase_client.cpp       # Wi-Fi auto-reconnect & klien HTTPS RPC Supabase
+│       ├── relay_ctrl.h / relay_ctrl.cpp                 # Driver Relay GPIO26 Active-HIGH, LED, & tombol BOOT (2s/6s)
+│       ├── lcd_ui.h / lcd_ui.cpp                         # Tampilan LCD 16x2 real-time (status, relay, jaringan, AP)
+│       ├── wifi_portal_assets.h                          # Aset logo PT KTI (/logo.png) & latar (/bg.jpg) di PROGMEM
+│       ├── wifi_portal.h / wifi_portal.cpp               # Captive Portal Wi-Fi Manager native non-blocking + NVS
+│       └── supabase_client.h / supabase_client.cpp       # Klien HTTPS RPC `ingest_fire_reading` Supabase
 ├── supabase/                                             # Skema Database, Keamanan RLS, Cron, & Edge Function
 │   ├── migrations/
 │   │   ├── 20261125063456_init_early_fire_warning_schema.sql      # Tabel inti, RLS, Realtime, RPC, & seed perangkat
@@ -276,9 +280,11 @@ Firmware utama untuk operasional panel listrik yang dipecah ke dalam modul-modul
 | `secrets.h` | Konfigurasi langsung `WIFI_SSID`, `WIFI_PASSWORD`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE`, `EFW_DEVICE_CODE`, dan `EFW_DEVICE_SECRET`. |
 | `sensors.h` / `.cpp` | Pembacaan `ADS1115` 3x *averaging* (`500 ms`), mesin keadaan (*state machine*) non-blocking `AHT20` (`trigger` -> tunggu `85 ms` tanpa memblokir `loop()` -> baca 7 byte + validasi CRC-8), auto-recovery I2C, dan *ring buffer* 12 slot (60 detik) untuk `temp_ror_c_per_min`. |
 | `evaluator.h` / `.cpp` | Memuat & menyimpan 9 ambang batas ke flash **NVS** (`Preferences` namespace `"efw_cfg"`, hanya menulis ke flash bila ada perubahan nilai dari server untuk mencegah keausan flash), evaluasi 4 sensor, *debounce* `2000 ms`, dan sinkronisasi pembukaan *latch* saat di-*Acknowledge* dari aplikasi. |
-| `relay_ctrl.h` / `.cpp` | Mengendalikan `GPIO26` (langsung aktif lokal saat `KEBAKARAN` terkonfirmasi maupun mengikuti perintah server `is_relay_on`), pola kedip LED `GPIO2`, dan pembacaan tombol `BOOT` (`GPIO0` tahan 2 detik). |
-| `lcd_ui.h` / `.cpp` | Baris 0 menampilkan kode status (`NORM`/`WARN`/`FIRE!`/`FIRE*`/`FAULT`), status relay (`R:0`/`R:1`), dan kondisi jaringan (`NO-WIFI`/`SYNC..`/`ONLINE`); Baris 1 bergantian setiap `2.5 detik` antara `F:xx% S:xx%` (tanda `*` saat `MQ-2` *warm-up*) dan `T:xx.xC H:xx%`. |
-| `supabase_client.h` / `.cpp` | Menjaga koneksi Wi-Fi non-blocking (`WiFi.setSleep(false)` untuk performa antena eksternal `ESP32-32U`, coba ulang tiap `10 dtk` bila terputus), mengirim JSON ke `/rest/v1/rpc/ingest_fire_reading` (mendukung otomatis format kunci baru `sb_publishable_...` maupun JWT `eyJ...`), serta mengirim nilai *sentinel* aman (`-99.0 °C` / `0.0 %RH` / `0.0 V`) saat sensor gagal terbaca agar JSON tetap valid dan tercatat sebagai `FAULT` di Supabase. |
+| `relay_ctrl.h` / `.cpp` | Mengendalikan `GPIO26` (`Active-HIGH`, langsung aktif lokal saat `KEBAKARAN` terkonfirmasi maupun mengikuti perintah server `is_relay_on`), pola kedip LED `GPIO2`, dan tombol `BOOT` (`GPIO0` tahan `2 dtk` = Reset Latch lokal, tahan `6 dtk` = Buka Portal Wi-Fi). |
+| `lcd_ui.h` / `.cpp` | Baris 0 menampilkan kode status (`NORM`/`WARN`/`FIRE!`/`FIRE*`/`FAULT`), status relay (`R:0`/`R:1`), dan status jaringan (`NO-WIFI`/`SYNC..`/`ONLINE`/`AP:SET`); Baris 1 bergantian tiap `2.5 detik` antara `F:xx% S:xx%`, `T:xx.xC H:xx%`, serta `AP:192.168.4.1` saat mode setup Wi-Fi aktif. |
+| `wifi_portal_assets.h` | Aset logo resmi **PT Krakatau Tirta Industri** (`/logo.png`, ~5.8 KB) dan latar mesh (`/bg.jpg`, ~2.2 KB) yang dioptimalkan ke Flash `PROGMEM` tanpa butuh partisi LittleFS terpisah. |
+| `wifi_portal.h` / `.cpp` | *Wi-Fi Manager Captive Portal* native **100% non-blocking** (`EFW-PANEL-SETUP` / `192.168.4.1`), tampilan web modern HTML/CSS polos + *dark/light mode*, *scan* Wi-Fi 2.4 GHz asinkron, pratinjau status panel, penyimpanan SSID/Password ke NVS (`efw_wifi`), *auto-open* bila gagal konek `> 25 dtk`, dan *auto-close* setelah `3 menit` atau sukses tersambung. |
+| `supabase_client.h` / `.cpp` | Mengirim JSON pembacaan sensor ke `/rest/v1/rpc/ingest_fire_reading` via HTTPS (mendukung otomatis format kunci `sb_publishable_...` maupun JWT `eyJ...`), menyinkronkan status *latch*/relay/ambang batas, serta mengirim nilai *sentinel* aman (`-99.0 °C` / `0.0 %RH` / `0.0 V`) saat sensor gagal terbaca agar tercatat sebagai `FAULT` di Supabase. |
 
 ---
 

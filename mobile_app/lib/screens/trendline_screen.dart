@@ -126,14 +126,18 @@ class _TrendlineScreenState extends ConsumerState<TrendlineScreen> {
           )
         : null;
 
+    final activeReadings = _useTimeFilter
+        ? state.readingsForCustomWindow(customStart!, customEnd!)
+        : state.readingsForPreset(_selectedRange);
+
     final (winStart, winEnd, _) = TrendlinePlotArea.resolveWindow(
-      readings: state.readingsHistory,
+      readings: activeReadings,
       preset: _selectedRange,
       customStart: customStart,
       customEnd: customEnd,
     );
     final resampled = TrendlinePlotArea.buildResampledSeries(
-      readings: state.readingsHistory,
+      readings: activeReadings,
       metric: _selectedMetric,
       thresholds: thresholds,
       windowStart: winStart,
@@ -478,7 +482,7 @@ class _TrendlineScreenState extends ConsumerState<TrendlineScreen> {
                   _useTimeFilter = false;
                 });
               },
-              readings: state.readingsHistory,
+              readings: activeReadings,
               thresholds: thresholds,
               autoScaleY: _autoScaleY,
               customMaxY: _manualMaxY,
