@@ -374,8 +374,9 @@ void WiFiPortal::stopPortal() {
     WiFi.begin(_ssid.c_str(), _pass.c_str());
   }
 
-  _portalActive    = false;
-  _connectedInApMs = 0;
+  _portalActive     = false;
+  _autoPortalOpened = false;
+  _connectedInApMs  = 0;
   Serial.println("[PORTAL] Wi-Fi Manager ditutup, kembali ke mode STA.");
 }
 
@@ -540,6 +541,7 @@ void WiFiPortal::tick(uint32_t nowMs, const SensorSample &sample, const EvalResu
     Serial.println("[PORTAL] Timeout 3 menit tercapai, mencoba kembali konek Wi-Fi tersimpan.");
     stopPortal();
     _disconnectedMs = nowMs;
+    _lastRetryMs    = nowMs;
     return;
   }
 
