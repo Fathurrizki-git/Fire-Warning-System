@@ -18,7 +18,6 @@ interface VerifiedDispatch {
   temperature_c: number;
   flame_voltage: number;
   smoke_voltage: number;
-  humidity_rh: number;
   created_at: string;
   tokens: string[];
 }

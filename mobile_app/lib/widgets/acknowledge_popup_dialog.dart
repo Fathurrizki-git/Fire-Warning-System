@@ -355,7 +355,7 @@ class _AcknowledgePopupDialogState
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Kotak-kotak data sensor saat kejadian (2x2)
+                      // Kotak-kotak data 3 sensor saat kejadian (FLAME & SMOKE di atas, TEMP lebar penuh di bawah)
                       Row(
                         children: [
                           Expanded(
@@ -380,25 +380,14 @@ class _AcknowledgePopupDialogState
                         ],
                       ),
                       const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _AckSensorBox(
-                              title: 'TEMP',
-                              badgeColor: const Color(0xFF191266),
-                              mainValue:
-                                  '${AppFormatters.decimalComma(evt.temperature, digits: 1)} °C',
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _AckSensorBox(
-                              title: 'HUMIDITY',
-                              badgeColor: const Color(0xFF0F766E),
-                              mainValue: '${evt.humidity.toStringAsFixed(0)}%',
-                            ),
-                          ),
-                        ],
+                      SizedBox(
+                        width: double.infinity,
+                        child: _AckSensorBox(
+                          title: 'TEMP',
+                          badgeColor: const Color(0xFF191266),
+                          mainValue:
+                              '${AppFormatters.decimalComma(evt.temperature, digits: 1)} °C',
+                        ),
                       ),
                       const SizedBox(height: 14),
 

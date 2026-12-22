@@ -145,7 +145,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             ),
             const SizedBox(height: 12),
 
-            // 2. Kartu 4 Sensor (FLAME, SMOKE, TEMP + HUMIDITY lebar penuh + Last Update)
+            // 2. Kartu 3 Sensor (FLAME, SMOKE, TEMP) + Kotak RELAY lebar penuh + Last Update
             _SensorsOverviewCard(
               device: device,
               reading: reading,
@@ -358,7 +358,6 @@ class _SensorsOverviewCard extends StatelessWidget {
     final flameStatus = reading.evaluateFlameStatus(t, device.status);
     final smokeStatus = reading.evaluateSmokeStatus(t, device.status);
     final tempStatus = reading.evaluateTempStatus(t, device.status);
-    final humidityStatus = reading.evaluateHumidityStatus(t, device.status);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 12, 10, 10),
@@ -405,103 +404,29 @@ class _SensorsOverviewCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
 
-          // Baris Bawah berdampingan: Kotak HUMIDITY (kiri) & Kotak RELAY (kanan) dengan tinggi sejajar
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Kiri: Kotak HUMIDITY + kotak status NORMAL
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(8, 9, 8, 8),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.58),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: AppTheme.borderSlate,
-                        width: 1.0,
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF0F766E),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: const Text(
-                                'HUMIDITY',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 0.3,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  '${reading.humidity.toStringAsFixed(0)}%',
-                                  style: const TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w900,
-                                    color: Color(0xFF0F172A),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        _SensorStatusBox(
-                          sensorStatus: humidityStatus,
-                          verticalPadding: 9,
-                        ),
-                      ],
+          // Baris Bawah lebar penuh: Kotak RELAY (klik untuk membuka pop-up Force Relay)
+          _RelayIndicatorCard(
+            isRelayOn: device.isRelayOn,
+            isRelayForced: device.isRelayForced,
+            isDeviceOffline: device.status == SystemStatus.offline,
+            onTap: () {
+              if (device.status == SystemStatus.offline) {
+                ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Perangkat ESP32 sedang offline. Force Relay tidak dapat dijalankan.',
                     ),
                   ),
-                ),
-                const SizedBox(width: 7),
-
-                // Kanan: Kotak RELAY (klik untuk membuka pop-up Force Relay)
-                Expanded(
-                  child: _RelayIndicatorCard(
-                    isRelayOn: device.isRelayOn,
-                    isRelayForced: device.isRelayForced,
-                    isDeviceOffline: device.status == SystemStatus.offline,
-                    onTap: () {
-                      if (device.status == SystemStatus.offline) {
-                        ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Perangkat ESP32 sedang offline. Force Relay tidak dapat dijalankan.',
-                            ),
-                          ),
-                        );
-                        return;
-                      }
-                      showForceRelayPopup(
-                        context,
-                        device: device,
-                        reading: reading,
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
+                );
+                return;
+              }
+              showForceRelayPopup(
+                context,
+                device: device,
+                reading: reading,
+              );
+            },
           ),
           const SizedBox(height: 10),
 
@@ -599,14 +524,12 @@ class _SensorMetricColumn extends StatelessWidget {
   }
 }
 
-/// Kotak indikator status sensor seragam untuk FLAME, SMOKE, TEMP, dan HUMIDITY.
+/// Kotak indikator status sensor seragam untuk FLAME, SMOKE, dan TEMP.
 class _SensorStatusBox extends StatelessWidget {
   final SystemStatus sensorStatus;
-  final double verticalPadding;
 
   const _SensorStatusBox({
     required this.sensorStatus,
-    this.verticalPadding = 11,
   });
 
   @override
@@ -616,7 +539,7 @@ class _SensorStatusBox extends StatelessWidget {
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeOutCubic,
       width: double.infinity,
-      padding: EdgeInsets.symmetric(vertical: verticalPadding, horizontal: 6),
+      padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
       decoration: BoxDecoration(
         gradient: sensorStatus.statusBoxGradient,
         borderRadius: BorderRadius.circular(8),
@@ -668,7 +591,7 @@ class _SensorStatusBox extends StatelessWidget {
   }
 }
 
-/// Kotak indikator & kontrol Force Relay (GPIO26) di sebelah kanan Humidity.
+/// Kotak indikator & kontrol Force Relay (GPIO26) lebar penuh di bawah 3 kartu sensor.
 class _RelayIndicatorCard extends StatelessWidget {
   final bool isRelayOn;
   final bool isRelayForced;
@@ -721,14 +644,13 @@ class _RelayIndicatorCard extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(8, 9, 8, 8),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
+              child: Row(
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
-                      vertical: 5,
+                      vertical: 8,
                     ),
                     decoration: BoxDecoration(
                       color: const Color(0xFF334155),
@@ -737,53 +659,54 @@ class _RelayIndicatorCard extends StatelessWidget {
                     child: const Text(
                       'RELAY',
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 11.5,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: 0.3,
+                        letterSpacing: 0.4,
                         color: Colors.white,
                       ),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 300),
-                    curve: Curves.easeOutCubic,
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 9,
-                      horizontal: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      gradient: boxGradient,
-                      borderRadius: BorderRadius.circular(8),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.12),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(boxIcon, size: 13.5, color: Colors.white),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              boxLabel,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.3,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 300),
+                      curve: Curves.easeOutCubic,
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 9,
+                        horizontal: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        gradient: boxGradient,
+                        borderRadius: BorderRadius.circular(8),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.12),
+                            blurRadius: 4,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(boxIcon, size: 14, color: Colors.white),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                boxLabel,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.35,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ],

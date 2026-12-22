@@ -1,22 +1,20 @@
 // ============================================================================
-// Uji Modul 3: Dual Sensor Suhu & Kelembapan (2x AHT20 pada Wire & Wire1) + RoR
+// Uji Modul 3: Sensor Suhu (AHT20 pada Wire GPIO21/22) + Rate-of-Rise (RoR)
 // Board: ESP32-WROOM-32U
-// - AHT20 #1 -> Bus I2C 1 (Wire)  : SDA=GPIO21, SCL=GPIO22 (Addr 0x38)
-// - AHT20 #2 -> Bus I2C 2 (Wire1) : SDA=GPIO19, SCL=GPIO18 (Addr 0x38)
+// - AHT20 -> Bus I2C (Wire) : SDA=GPIO21, SCL=GPIO22 (Addr 0x38)
+// - Pin cadangan GPIO19/18 (PIN_I2C2_SDA/SCL) dipertahankan untuk komponen lain
 // ============================================================================
 #include <Arduino.h>
 #include <Wire.h>
 
 constexpr uint8_t PIN_I2C_SDA   = 21;
 constexpr uint8_t PIN_I2C_SCL   = 22;
-constexpr uint8_t PIN_I2C2_SDA  = 19;
-constexpr uint8_t PIN_I2C2_SCL  = 18;
+constexpr uint8_t PIN_I2C2_SDA  = 19; // Pin cadangan (masih tersambung ESP32, siap untuk komponen lain)
+constexpr uint8_t PIN_I2C2_SCL  = 18; // Pin cadangan (masih tersambung ESP32, siap untuk komponen lain)
 constexpr uint8_t AHT20_ADDR    = 0x38;
 
 constexpr float   TEMP_MAX_C    = 60.0f;
 constexpr float   TEMP_ROR_LIM  = 6.0f;  // °C/menit
-constexpr float   HUM_MIN_PCT   = 25.0f;
-constexpr float   HUM_MAX_PCT   = 85.0f;
 
 float    refTempC = NAN;
 uint32_t refMs    = 0;
@@ -58,16 +56,13 @@ bool triggerAht20(TwoWire &bus) {
   return (bus.endTransmission() == 0);
 }
 
-bool readTriggeredAht20(TwoWire &bus, float &outTempC, float &outHumRh) {
+bool readTriggeredAhtTemp(TwoWire &bus, float &outTempC) {
   if (bus.requestFrom(AHT20_ADDR, (uint8_t)7) != 7) return false;
   uint8_t b[7];
   for (int i = 0; i < 7; i++) b[i] = bus.read();
   if ((b[0] & 0x80) != 0 || crc8Aht(b, 6) != b[6]) return false;
 
-  uint32_t rawH = ((uint32_t)b[1] << 12) | ((uint32_t)b[2] << 4) | (b[3] >> 4);
   uint32_t rawT = (((uint32_t)(b[3] & 0x0F)) << 16) | ((uint32_t)b[4] << 8) | b[5];
-
-  outHumRh = (rawH * 100.0f) / 1048576.0f;
   outTempC = ((rawT * 200.0f) / 1048576.0f) - 50.0f;
   return true;
 }
@@ -75,35 +70,24 @@ bool readTriggeredAht20(TwoWire &bus, float &outTempC, float &outHumRh) {
 void setup() {
   Serial.begin(115200);
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 100000);
-  Wire1.begin(PIN_I2C2_SDA, PIN_I2C2_SCL, 100000);
   delay(300);
 
-  Serial.println("\n=== TEST DUAL SENSOR AHT20 (Wire GPIO21/22 & Wire1 GPIO19/18) ===");
-  Serial.printf("Init AHT20 #1 (Wire) : %s\n", initAht20(Wire)  ? "OK" : "TIDAK TERDETEKSI");
-  Serial.printf("Init AHT20 #2 (Wire1): %s\n", initAht20(Wire1) ? "OK" : "TIDAK TERDETEKSI");
+  Serial.println("\n=== TEST SENSOR SUHU AHT20 (Wire GPIO21/22) ===");
+  Serial.printf("Init AHT20 (0x38): %s\n", initAht20(Wire) ? "OK" : "TIDAK TERDETEKSI");
 }
 
 void loop() {
-  bool trig1 = triggerAht20(Wire);
-  bool trig2 = triggerAht20(Wire1);
+  bool trig = triggerAht20(Wire);
   delay(85);
 
-  float t1 = 0.0f, h1 = 0.0f, t2 = 0.0f, h2 = 0.0f;
-  bool ok1 = trig1 && readTriggeredAht20(Wire,  t1, h1);
-  bool ok2 = trig2 && readTriggeredAht20(Wire1, t2, h2);
-
-  if (!ok1) initAht20(Wire);
-  if (!ok2) initAht20(Wire1);
-
-  if (!ok1 && !ok2) {
-    Serial.println("[FAULT] Kedua AHT20 (#1 & #2) gagal dibaca! Periksa jalur I2C.");
+  float tempC = 0.0f;
+  bool ok = trig && readTriggeredAhtTemp(Wire, tempC);
+  if (!ok) {
+    initAht20(Wire);
+    Serial.println("[FAULT] AHT20 (0x38) gagal dibaca! Periksa jalur I2C GPIO21/22.");
     delay(1000);
     return;
   }
-
-  // Ambil suhu maksimum (hotspot) untuk keamanan proteksi & rata-rata untuk kelembapan
-  float tempC = (ok1 && ok2) ? max(t1, t2) : (ok1 ? t1 : t2);
-  float humRh = (ok1 && ok2) ? ((h1 + h2) * 0.5f) : (ok1 ? h1 : h2);
 
   uint32_t now = millis();
   float ror = 0.0f;
@@ -123,18 +107,7 @@ void loop() {
   else if (tempC >= TEMP_MAX_C || ror >= TEMP_ROR_LIM * 1.25f) tStatus = "KEBAKARAN";
   else if (tempC >= TEMP_MAX_C - 5.0f || ror >= TEMP_ROR_LIM)  tStatus = "WASPADA";
 
-  const char *hStatus = "NORMAL";
-  if (humRh <= 1.0f || humRh >= 99.5f)                               hStatus = "FAULT";
-  else if (humRh < HUM_MIN_PCT - 8.0f || humRh > HUM_MAX_PCT + 8.0f) hStatus = "KEBAKARAN";
-  else if (humRh < HUM_MIN_PCT || humRh > HUM_MAX_PCT)               hStatus = "WASPADA";
-
-  char s1Buf[28], s2Buf[28];
-  if (ok1) snprintf(s1Buf, sizeof(s1Buf), "%.1fC/%.0f%%", t1, h1);
-  else     snprintf(s1Buf, sizeof(s1Buf), "N/A");
-  if (ok2) snprintf(s2Buf, sizeof(s2Buf), "%.1fC/%.0f%%", t2, h2);
-  else     snprintf(s2Buf, sizeof(s2Buf), "N/A");
-
-  Serial.printf("AHT1:%-11s | AHT2:%-11s => Panel T:%.1fC (RoR:%+.2fC/m)[%s] RH:%.1f%%[%s]\n",
-                s1Buf, s2Buf, tempC, ror, tStatus, humRh, hStatus);
+  Serial.printf("Suhu Panel: %.2f C (RoR: %+.2f C/menit) | Status: %s\n",
+                tempC, ror, tStatus);
   delay(915);
 }

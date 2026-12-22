@@ -5,7 +5,6 @@ void SensorManager::begin() {
   _bootMs = millis();
   _sample.mq2WarmingUp = true;
   initAhtBus(Wire);
-  initAhtBus(Wire1);
 }
 
 bool SensorManager::readAdsVoltAvg(uint8_t ch, float &outVolt) {
@@ -71,16 +70,13 @@ bool SensorManager::triggerAhtBus(TwoWire &bus) {
   return (bus.endTransmission() == 0);
 }
 
-bool SensorManager::collectAhtBus(TwoWire &bus, float &outTempC, float &outHumRh) {
+bool SensorManager::collectAhtTemp(TwoWire &bus, float &outTempC) {
   if (bus.requestFrom(AHT20_ADDR, (uint8_t)7) != 7) return false;
   uint8_t b[7];
   for (uint8_t i = 0; i < 7; i++) b[i] = bus.read();
   if ((b[0] & 0x80) != 0 || crc8Aht(b, 6) != b[6]) return false;
 
-  uint32_t rawH = ((uint32_t)b[1] << 12) | ((uint32_t)b[2] << 4) | (b[3] >> 4);
   uint32_t rawT = (((uint32_t)(b[3] & 0x0F)) << 16) | ((uint32_t)b[4] << 8) | b[5];
-
-  outHumRh = (rawH * 100.0f) / 1048576.0f;
   outTempC = ((rawT * 200.0f) / 1048576.0f) - 50.0f;
   return true;
 }
@@ -108,9 +104,8 @@ void SensorManager::updateRateOfRise(uint32_t nowMs, float tempC) {
 void SensorManager::update(uint32_t nowMs) {
   _sample.mq2WarmingUp = (nowMs - _bootMs) < MQ2_WARMUP_MS;
 
-  // Picu kedua AHT20 secara paralel selagi membaca ADS1115 (~54 ms) untuk menghemat waktu tunggu
-  bool trig1 = triggerAhtBus(Wire);
-  bool trig2 = triggerAhtBus(Wire1);
+  // Picu AHT20 selagi membaca ADS1115 (~54 ms) untuk menghemat waktu tunggu
+  bool trig = triggerAhtBus(Wire);
   uint32_t trigMs = millis();
 
   float fV = 0.0f, sV = 0.0f;
@@ -123,24 +118,8 @@ void SensorManager::update(uint32_t nowMs) {
   uint32_t elapsed = millis() - trigMs;
   if (elapsed < 85) delay(85 - elapsed);
 
-  _sample.aht1Ok = trig1 && collectAhtBus(Wire,  _sample.temp1C, _sample.hum1Rh);
-  _sample.aht2Ok = trig2 && collectAhtBus(Wire1, _sample.temp2C, _sample.hum2Rh);
-  if (!_sample.aht1Ok) initAhtBus(Wire);
-  if (!_sample.aht2Ok) initAhtBus(Wire1);
-
-  _sample.ahtOk = REQUIRE_BOTH_AHT20 ? (_sample.aht1Ok && _sample.aht2Ok)
-                                     : (_sample.aht1Ok || _sample.aht2Ok);
-
-  if (_sample.aht1Ok && _sample.aht2Ok) {
-    _sample.temperatureC = max(_sample.temp1C, _sample.temp2C);
-    _sample.humidityRh   = (_sample.hum1Rh + _sample.hum2Rh) * 0.5f;
-  } else if (_sample.aht1Ok) {
-    _sample.temperatureC = _sample.temp1C;
-    _sample.humidityRh   = _sample.hum1Rh;
-  } else if (_sample.aht2Ok) {
-    _sample.temperatureC = _sample.temp2C;
-    _sample.humidityRh   = _sample.hum2Rh;
-  }
+  _sample.ahtOk = trig && collectAhtTemp(Wire, _sample.temperatureC);
+  if (!_sample.ahtOk) initAhtBus(Wire);
 
   if (_sample.ahtOk) {
     updateRateOfRise(millis(), _sample.temperatureC);

@@ -1,18 +1,19 @@
 // ============================================================================
 // Firmware Produksi (Deploy) Early Fire Warning System - ESP32-WROOM-32U
 // Fitur Utama:
-// - Bus I2C 1 (Wire  GPIO21/22): ADS1115 (SEN-0004 A0 & MQ-2 A1), LCD 16x2, AHT20 #1
-// - Bus I2C 2 (Wire1 GPIO19/18): AHT20 #2 (deteksi hotspot max(T1,T2) & avg(RH1,RH2))
-// - Wi-Fi Manager Captive Portal Native Non-Blocking (EFW-PANEL-SETUP / 192.168.4.1)
-//   dengan branding PT KTI (/logo.png & /bg.jpg di PROGMEM) & simpan NVS permanen
+// - Bus I2C (Wire GPIO21/22): ADS1115 (SEN-0004 A0 & MQ-2 A1), LCD 16x2, AHT20 (Suhu)
+// - Pin cadangan GPIO19/18 (PIN_I2C2_SDA/SCL) dipertahankan untuk ekspansi komponen lain
+// - Wi-Fi Manager Captive Portal Native Non-Blocking (EFWS-DEVICE / 192.168.4.1)
+//   dengan branding PT KTI (/logo.png & /bg.jpg di PROGMEM)
 // - Proteksi lokal fail-safe (Relay GPIO26 Active-HIGH & LCD 16x2 aktif meski tanpa Wi-Fi)
 // - Pengiriman berkala tiap 5 dtk ke Supabase (`ingest_fire_reading`) + kirim instan saat alarm
 // - Sinkronisasi ambang batas dinamis (NVS) & status Latch/Acknowledge aplikasi
 // - Tombol BOOT (GPIO0): tahan 2 dtk = Reset Latch lokal | tahan 6 dtk = Buka Portal Wi-Fi
-// - Hardware Task Watchdog Timer (15 dtk)
+// - Hardware Task Watchdog Timer (30 dtk)
 // ============================================================================
 #include <Arduino.h>
 #include <Wire.h>
+#include <esp_system.h>
 #include <esp_task_wdt.h>
 
 #include "config.h"
@@ -30,9 +31,26 @@ LcdUi           lcdUi;
 WiFiPortal      wifiPortal;
 SupabaseClient  cloud;
 
-uint32_t lastSendMs     = 0;
-uint32_t lastLogMs      = 0;
-bool     serverRelayCmd = false;
+uint32_t lastSendMs         = 0;
+uint32_t nextSendIntervalMs = SEND_INTERVAL_MS;
+uint32_t lastLogMs          = 0;
+bool     serverRelayCmd     = false;
+
+static const char *resetReasonToStr(esp_reset_reason_t reason) {
+  switch (reason) {
+    case ESP_RST_POWERON:   return "POWERON";
+    case ESP_RST_EXT:       return "EXT_PIN";
+    case ESP_RST_SW:        return "SW_RESET";
+    case ESP_RST_PANIC:     return "PANIC";
+    case ESP_RST_INT_WDT:   return "INT_WDT";
+    case ESP_RST_TASK_WDT:  return "TASK_WDT";
+    case ESP_RST_WDT:       return "OTHER_WDT";
+    case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
+    case ESP_RST_BROWNOUT:  return "BROWNOUT";
+    case ESP_RST_SDIO:      return "SDIO";
+    default:                return "UNKNOWN";
+  }
+}
 
 static void initWatchdog() {
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
@@ -56,7 +74,6 @@ void setup() {
   relay.begin();
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 100000);
-  Wire1.begin(PIN_I2C2_SDA, PIN_I2C2_SCL, 100000);
 
   lcdUi.begin();
   lcdUi.showMessage("EFW PANEL TRAFO", "BOOTING ESP32U..");
@@ -66,7 +83,10 @@ void setup() {
   wifiPortal.begin();
   initWatchdog();
 
+  const esp_reset_reason_t rstReason = esp_reset_reason();
   Serial.println("\n=== EFW DEPLOY FIRMWARE (ESP32-WROOM-32U | WI-FI PORTAL) AKTIF ===");
+  Serial.printf("[BOOT] Alasan reset terakhir: %s (%d)\n",
+                resetReasonToStr(rstReason), static_cast<int>(rstReason));
   Serial.println("[INFO] Tahan BOOT 2 dtk = Reset Latch | Tahan BOOT 6 dtk = Buka Portal Wi-Fi");
 }
 
@@ -78,6 +98,7 @@ void loop() {
   wifiPortal.tick(nowMs, sensors.latest(), evaluator.result(), relay.isRelayOn());
   if (!wifiPortal.isWifiConnected()) {
     cloud.markOffline();
+    nextSendIntervalMs = SEND_INTERVAL_MS;
   }
 
   // Tombol BOOT (GPIO0): tahan 2 dtk -> reset latch lokal; tahan 6 dtk -> buka Portal Wi-Fi
@@ -111,23 +132,25 @@ void loop() {
           : (cloud.isCloudHealthy() ? "CLOUD" : (wifiPortal.isWifiConnected() ? "WIFI" : "OFFLINE"));
       Serial.printf(
           "[%s%s] Flm:%3.0f%%(%.2fV) Smk:%3.0f%%(%.2fV)%s "
-          "T:%.1fC[1:%s 2:%s](%+.1fC/m) RH:%.0f%% RL:%d NET:%s\n",
+          "T:%s(%+.1fC/m) RL:%d NET:%s\n",
           statusToStr(ev.confirmed), ev.isLatched ? "*" : "",
           ev.flamePct, s.flameVolt, ev.smokePct, s.smokeVolt,
           s.mq2WarmingUp ? "[W]" : "",
-          s.temperatureC,
-          s.aht1Ok ? String(s.temp1C, 1).c_str() : "NA",
-          s.aht2Ok ? String(s.temp2C, 1).c_str() : "NA",
-          s.tempRorCMin, s.humidityRh,
+          s.ahtOk ? (String(s.temperatureC, 1) + "C").c_str() : "NA",
+          s.tempRorCMin,
           relay.isRelayOn() ? 1 : 0, netStr);
     }
   }
 
-  // Kirim pembacaan ke Supabase tiap 5 detik ATAU seketika saat status alarm berubah
-  if (wifiPortal.isWifiConnected() && (urgentSend || (nowMs - lastSendMs >= SEND_INTERVAL_MS))) {
-    lastSendMs = nowMs;
+  // Kirim pembacaan ke Supabase tiap 5 detik (backoff 10 dtk jika gagal) ATAU instan saat alarm berubah
+  if (wifiPortal.isWifiConnected() && (urgentSend || (nowMs - lastSendMs >= nextSendIntervalMs))) {
+    esp_task_wdt_reset();
     CloudSyncResponse sync = cloud.sendReading(sensors.latest());
+    esp_task_wdt_reset();
+    lastSendMs = millis();
+
     if (sync.ok) {
+      nextSendIntervalMs = SEND_INTERVAL_MS;
       evaluator.applyServerSync(sync);
       serverRelayCmd = sync.serverRelayOn;
 
@@ -135,6 +158,8 @@ void loop() {
       const bool shouldRelayOn = (evAfter.confirmed == SystemStatus::KEBAKARAN) ||
                                  evAfter.isLatched || serverRelayCmd;
       relay.setRelay(shouldRelayOn);
+    } else {
+      nextSendIntervalMs = CLOUD_FAIL_BACKOFF_MS;
     }
   }
 

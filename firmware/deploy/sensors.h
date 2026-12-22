@@ -13,9 +13,9 @@ private:
   bool readAdsVoltAvg(uint8_t ch, float &outVolt);
   static bool initAhtBus(TwoWire &bus);
   static bool triggerAhtBus(TwoWire &bus);
-  static bool collectAhtBus(TwoWire &bus, float &outTempC, float &outHumRh);
-  void triggerBothAht();
-  void collectBothAht(uint32_t nowMs);
+  static bool collectAhtTemp(TwoWire &bus, float &outTempC);
+  void triggerAht();
+  void collectAht(uint32_t nowMs);
   void updateRateOfRise(uint32_t nowMs, float tempC);
   static uint8_t crc8Aht(const uint8_t *data, uint8_t len);
 
@@ -24,8 +24,7 @@ private:
   uint32_t _lastAdsMs    = 0;
   uint32_t _ahtTrigMs    = 0;
   bool     _ahtWaiting   = false;
-  bool     _trig1Ok      = false;
-  bool     _trig2Ok      = false;
+  bool     _trigOk       = false;
   bool     _hasNewSample = false;
 
   // Ring buffer 60 detik (12 slot @ 5 dtk) untuk perhitungan Rate-of-Rise (°C/menit)

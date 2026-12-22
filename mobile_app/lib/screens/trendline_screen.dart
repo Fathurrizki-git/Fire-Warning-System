@@ -197,7 +197,7 @@ class _TrendlineScreenState extends ConsumerState<TrendlineScreen> {
               ),
             )
           else ...[
-            // 1. Kotak Pilihan Parameter 2 Atas & 2 Bawah (Berdampingan dalam 1 Kotak)
+            // 1. Kotak Pilihan 3 Parameter Sejajar 1 Baris (Temperature, Flame, Smoke)
             Container(
               padding: const EdgeInsets.all(12),
               decoration: AppTheme.panelBoxDecoration(radius: 16),
@@ -226,7 +226,7 @@ class _TrendlineScreenState extends ConsumerState<TrendlineScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: _MetricGridTile(
                           metric: SensorMetric.flame,
@@ -238,11 +238,7 @@ class _TrendlineScreenState extends ConsumerState<TrendlineScreen> {
                           ),
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
+                      const SizedBox(width: 8),
                       Expanded(
                         child: _MetricGridTile(
                           metric: SensorMetric.smoke,
@@ -251,18 +247,6 @@ class _TrendlineScreenState extends ConsumerState<TrendlineScreen> {
                           selected: _selectedMetric == SensorMetric.smoke,
                           onTap: () => setState(
                             () => _selectedMetric = SensorMetric.smoke,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _MetricGridTile(
-                          metric: SensorMetric.humidity,
-                          icon: Icons.water_drop_rounded,
-                          accentColor: const Color(0xFF0F766E),
-                          selected: _selectedMetric == SensorMetric.humidity,
-                          onTap: () => setState(
-                            () => _selectedMetric = SensorMetric.humidity,
                           ),
                         ),
                       ),
@@ -656,7 +640,7 @@ class _MetricGridTile extends StatelessWidget {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 240),
         curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 10),
         decoration: BoxDecoration(
           color: selected
               ? AppTheme.navyDark
@@ -680,7 +664,7 @@ class _MetricGridTile extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              padding: const EdgeInsets.all(5),
+              padding: const EdgeInsets.all(4.5),
               decoration: BoxDecoration(
                 color: selected
                     ? Colors.white.withValues(alpha: 0.18)
@@ -689,20 +673,23 @@ class _MetricGridTile extends StatelessWidget {
               ),
               child: Icon(
                 icon,
-                size: 16,
+                size: 15,
                 color: selected ? Colors.white : accentColor,
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 5),
             Flexible(
-              child: AnimatedDefaultTextStyle(
-                duration: const Duration(milliseconds: 200),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  color: selected ? Colors.white : AppTheme.navyDark,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: AnimatedDefaultTextStyle(
+                  duration: const Duration(milliseconds: 200),
+                  style: TextStyle(
+                    fontSize: 11.8,
+                    fontWeight: FontWeight.w800,
+                    color: selected ? Colors.white : AppTheme.navyDark,
+                  ),
+                  child: Text(metric.labelId),
                 ),
-                child: Text(metric.labelId, overflow: TextOverflow.ellipsis),
               ),
             ),
           ],

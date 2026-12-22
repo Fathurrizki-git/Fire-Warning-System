@@ -27,8 +27,6 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
   late TextEditingController _tempBaselineCtrl;
   late TextEditingController _tempAlertCtrl;
   late TextEditingController _tempRorCtrl;
-  late TextEditingController _humMinCtrl;
-  late TextEditingController _humMaxCtrl;
 
   String? _loadedDeviceId;
 
@@ -42,8 +40,6 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
     _tempBaselineCtrl = TextEditingController();
     _tempAlertCtrl = TextEditingController();
     _tempRorCtrl = TextEditingController();
-    _humMinCtrl = TextEditingController();
-    _humMaxCtrl = TextEditingController();
   }
 
   @override
@@ -55,8 +51,6 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
     _tempBaselineCtrl.dispose();
     _tempAlertCtrl.dispose();
     _tempRorCtrl.dispose();
-    _humMinCtrl.dispose();
-    _humMaxCtrl.dispose();
     super.dispose();
   }
 
@@ -70,8 +64,6 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
     _tempBaselineCtrl.text = t.tempBaselineC.toStringAsFixed(1);
     _tempAlertCtrl.text = t.tempAlertC.toStringAsFixed(1);
     _tempRorCtrl.text = t.tempRateOfRiseLimit.toStringAsFixed(1);
-    _humMinCtrl.text = t.humidityMinPercent.toStringAsFixed(0);
-    _humMaxCtrl.text = t.humidityMaxPercent.toStringAsFixed(0);
   }
 
   double? _parseNum(TextEditingController ctrl) {
@@ -214,8 +206,6 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
     final tempBase = _parseNum(_tempBaselineCtrl);
     final tempAlert = _parseNum(_tempAlertCtrl);
     final tempRor = _parseNum(_tempRorCtrl);
-    final humMin = _parseNum(_humMinCtrl);
-    final humMax = _parseNum(_humMaxCtrl);
 
     if ([
       flamePct,
@@ -225,8 +215,6 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
       tempBase,
       tempAlert,
       tempRor,
-      humMin,
-      humMax,
     ].contains(null)) {
       _showConfigPopup(
         isSuccess: false,
@@ -245,8 +233,6 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
       tempBaselineC: tempBase!.clamp(15.0, 75.0),
       tempAlertC: tempAlert!.clamp(25.0, 85.0),
       tempRateOfRiseLimit: tempRor!.clamp(1.0, 30.0),
-      humidityMinPercent: humMin!.clamp(5.0, 80.0),
-      humidityMaxPercent: humMax!.clamp(30.0, 99.0),
     );
 
     final deviceName = ref.read(fireSystemProvider).activeDevice.name;
@@ -269,7 +255,7 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
       isSuccess: true,
       title: 'Konfigurasi Tersimpan',
       message:
-          'Ambang batas keempat sensor untuk $deviceName berhasil diperbarui.',
+          'Ambang batas ketiga sensor untuk $deviceName berhasil diperbarui.',
     );
   }
 
@@ -562,35 +548,6 @@ class _SettingScreenState extends ConsumerState<SettingScreen> {
                             label: 'Kenaikan',
                             controller: _tempRorCtrl,
                             suffix: '°C/m',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-
-                _SensorSettingGroup(
-                  badgeTitle: 'HUMIDITY (AHT20)',
-                  badgeColor: const Color(0xFF0F766E),
-                  helperText:
-                      'Batas rentang kelembapan udara normal di dalam panel.',
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _ThresholdField(
-                            label: 'Minimum (%)',
-                            controller: _humMinCtrl,
-                            suffix: '%',
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _ThresholdField(
-                            label: 'Maksimum (%)',
-                            controller: _humMaxCtrl,
-                            suffix: '%',
                           ),
                         ),
                       ],

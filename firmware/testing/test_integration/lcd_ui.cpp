@@ -58,7 +58,7 @@ void LcdUi::render(const SensorSample &s, const EvalResult &e, bool relayOn, boo
   char row1[24], row2[24], row3[24];
   snprintf(row1, sizeof(row1), "Flm:%3.0f%% (%4.2fV)", e.flamePct, s.flameVolt);
   snprintf(row2, sizeof(row2), "Smk:%3.0f%% (%4.2fV)%s", e.smokePct, s.smokeVolt, s.mq2WarmingUp ? "*" : "");
-  snprintf(row3, sizeof(row3), "T:%4.1fC H:%3.0f%%", s.temperatureC, s.humidityRh);
+  snprintf(row3, sizeof(row3), "T:%4.1fC %+4.1fC/m", s.temperatureC, s.tempRorCMin);
   printRow(1, row1);
   printRow(2, row2);
   printRow(3, row3);
@@ -68,8 +68,8 @@ void LcdUi::render(const SensorSample &s, const EvalResult &e, bool relayOn, boo
     snprintf(row1, sizeof(row1), "F:%2.0f%% S:%2.0f%%%s",
              e.flamePct, e.smokePct, s.mq2WarmingUp ? "*" : "");
   } else {
-    snprintf(row1, sizeof(row1), "T:%4.1fC H:%2.0f%%",
-             s.temperatureC, s.humidityRh);
+    snprintf(row1, sizeof(row1), "T:%4.1fC %+4.1f/m",
+             s.temperatureC, s.tempRorCMin);
   }
   printRow(1, row1);
 #endif

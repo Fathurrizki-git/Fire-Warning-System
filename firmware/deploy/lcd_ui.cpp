@@ -61,8 +61,8 @@ void LcdUi::render(const SensorSample &s, const EvalResult &e, bool relayOn,
     snprintf(row1, sizeof(row1), "F:%2.0f%% S:%2.0f%%%s",
              e.flamePct, e.smokePct, s.mq2WarmingUp ? "*" : "");
   } else if (_page == 1) {
-    snprintf(row1, sizeof(row1), "T:%4.1fC H:%2.0f%%",
-             s.temperatureC, s.humidityRh);
+    snprintf(row1, sizeof(row1), "T:%4.1fC %+4.1f/m",
+             s.temperatureC, s.tempRorCMin);
   } else {
     snprintf(row1, sizeof(row1), "AP:192.168.4.1");
   }

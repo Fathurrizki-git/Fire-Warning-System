@@ -36,7 +36,6 @@ enum ReportSensorField {
   smoke('Smoke (% & V)'),
   temperature('Temperature (°C)'),
   tempRateOfRise('Rate of Rise (°C/m)'),
-  humidity('Humidity (%)'),
   status('Status Sistem');
 
   final String label;
@@ -50,7 +49,6 @@ enum ReportEventField {
   flame('Flame (% & V)'),
   smoke('Smoke (% & V)'),
   temperature('Temperature (°C)'),
-  humidity('Humidity (%)'),
   acknowledgeInfo('Info Acknowledge');
 
   final String label;
@@ -179,7 +177,6 @@ class ReportExportService {
         'Temperature (°C)',
       if (selectedFields.contains(ReportSensorField.tempRateOfRise))
         'Rate of Rise (°C/menit)',
-      if (selectedFields.contains(ReportSensorField.humidity)) 'Humidity (%)',
       if (selectedFields.contains(ReportSensorField.status)) 'Status',
     ];
 
@@ -203,8 +200,6 @@ class ReportExportService {
           r.temperature.toStringAsFixed(2),
         if (selectedFields.contains(ReportSensorField.tempRateOfRise))
           r.tempRateOfRise.toStringAsFixed(2),
-        if (selectedFields.contains(ReportSensorField.humidity))
-          r.humidity.toStringAsFixed(1),
         if (selectedFields.contains(ReportSensorField.status)) r.status.code,
       ];
       buf.writeln(_csvRow(row));
@@ -237,7 +232,6 @@ class ReportExportService {
       ],
       if (selectedFields.contains(ReportEventField.temperature))
         'Temperature (°C)',
-      if (selectedFields.contains(ReportEventField.humidity)) 'Humidity (%)',
       if (selectedFields.contains(ReportEventField.acknowledgeInfo)) ...[
         'Waktu Acknowledge (WIB)',
         'Nama Pemeriksa',
@@ -269,8 +263,6 @@ class ReportExportService {
         ],
         if (selectedFields.contains(ReportEventField.temperature))
           e.temperature.toStringAsFixed(2),
-        if (selectedFields.contains(ReportEventField.humidity))
-          e.humidity.toStringAsFixed(1),
         if (selectedFields.contains(ReportEventField.acknowledgeInfo)) ...[
           e.acknowledgedAt != null ? formatWibTimestamp(e.acknowledgedAt!) : '',
           e.acknowledgedBy ?? '',

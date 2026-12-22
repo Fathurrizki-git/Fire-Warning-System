@@ -2,15 +2,14 @@
 #include <Arduino.h>
 
 // ---------------- Pinout ESP32-WROOM-32U ----------------
-constexpr uint8_t PIN_I2C_SDA        = 21;   // Bus I2C 1 (Wire)  SDA -> ADS1115, LCD 16x2, AHT20 #1
-constexpr uint8_t PIN_I2C_SCL        = 22;   // Bus I2C 1 (Wire)  SCL
-constexpr uint8_t PIN_I2C2_SDA       = 19;   // Bus I2C 2 (Wire1) SDA -> AHT20 #2
-constexpr uint8_t PIN_I2C2_SCL       = 18;   // Bus I2C 2 (Wire1) SCL
+constexpr uint8_t PIN_I2C_SDA        = 21;   // Bus I2C (Wire) SDA -> ADS1115, LCD 16x2, AHT20
+constexpr uint8_t PIN_I2C_SCL        = 22;   // Bus I2C (Wire) SCL
+constexpr uint8_t PIN_I2C2_SDA       = 19;   // Pin cadangan (masih tersambung ESP32, siap untuk komponen lain)
+constexpr uint8_t PIN_I2C2_SCL       = 18;   // Pin cadangan (masih tersambung ESP32, siap untuk komponen lain)
 constexpr uint8_t PIN_RELAY          = 26;   // Aktuator Relay 5VDC
 constexpr uint8_t PIN_STATUS_LED     = 2;    // LED status onboard
 constexpr uint8_t PIN_RESET_BTN      = 0;    // Tombol BOOT: tahan 2 dtk untuk reset latch lokal
 constexpr bool    RELAY_ACTIVE_HIGH  = true; // true = Relay ON saat GPIO26 = HIGH
-constexpr bool    REQUIRE_BOTH_AHT20 = false;// false = redundan (tetap jalan bila salah 1 AHT20 aktif)
 
 // ---------------- Alamat Bus I2C ------------------------
 constexpr uint8_t ADS1115_ADDR     = 0x48;
@@ -50,23 +49,14 @@ struct SensorThresholds {
   float tempBaselineC    = 42.0f;
   float tempMaxC         = 60.0f;
   float tempRorLimitCMin = 6.0f;
-  float humidityMinPct   = 25.0f;
-  float humidityMaxPct   = 85.0f;
 };
 
 struct SensorSample {
   float flameVolt    = 0.0f;
   float smokeVolt    = 0.0f;
-  float temp1C       = 0.0f;
-  float hum1Rh       = 0.0f;
-  float temp2C       = 0.0f;
-  float hum2Rh       = 0.0f;
-  float temperatureC = 0.0f; // Nilai efektif panel: max(T1, T2)
-  float humidityRh   = 0.0f; // Nilai efektif panel: rata-rata(RH1, RH2)
+  float temperatureC = 0.0f; // Suhu panel (°C) dari sensor AHT20 pada Wire (GPIO21/22)
   float tempRorCMin  = 0.0f;
   bool  adsOk        = false;
-  bool  aht1Ok       = false;
-  bool  aht2Ok       = false;
   bool  ahtOk        = false;
   bool  mq2WarmingUp = true;
 };
@@ -77,7 +67,6 @@ struct EvalResult {
   SystemStatus flameSt       = SystemStatus::NORMAL;
   SystemStatus smokeSt       = SystemStatus::NORMAL;
   SystemStatus tempSt        = SystemStatus::NORMAL;
-  SystemStatus humSt         = SystemStatus::NORMAL;
   SystemStatus rawStatus     = SystemStatus::NORMAL;
   SystemStatus confirmed     = SystemStatus::NORMAL;
   bool         isLatched     = false;

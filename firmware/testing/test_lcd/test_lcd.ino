@@ -66,7 +66,7 @@ void loop() {
   if (page == 0) {
     snprintf(line1, sizeof(line1), "F: 4%%  S:13%%");
   } else {
-    snprintf(line1, sizeof(line1), "T:44.5C H:62%%");
+    snprintf(line1, sizeof(line1), "T:44.5C +0.3/m");
   }
 
   printPadded(0, line0);

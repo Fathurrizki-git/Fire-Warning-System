@@ -1,7 +1,7 @@
 import '../core/formatters.dart';
 import '../core/system_status.dart';
 
-/// Konfigurasi ambang batas keempat sensor yang bisa diatur di halaman Setting.
+/// Konfigurasi ambang batas ketiga sensor yang bisa diatur di halaman Setting.
 class SensorThresholds {
   final double flameIdleVolt;
   final double flameAlertPercent;
@@ -10,8 +10,6 @@ class SensorThresholds {
   final double tempBaselineC;
   final double tempAlertC;
   final double tempRateOfRiseLimit;
-  final double humidityMinPercent;
-  final double humidityMaxPercent;
 
   const SensorThresholds({
     this.flameIdleVolt = 3.40,
@@ -21,8 +19,6 @@ class SensorThresholds {
     this.tempBaselineC = 42.0,
     this.tempAlertC = 60.0,
     this.tempRateOfRiseLimit = 6.0,
-    this.humidityMinPercent = 25.0,
-    this.humidityMaxPercent = 85.0,
   });
 
   double get flameTriggerVolt =>
@@ -49,8 +45,6 @@ class SensorThresholds {
     double? tempBaselineC,
     double? tempAlertC,
     double? tempRateOfRiseLimit,
-    double? humidityMinPercent,
-    double? humidityMaxPercent,
   }) {
     return SensorThresholds(
       flameIdleVolt: flameIdleVolt ?? this.flameIdleVolt,
@@ -60,8 +54,6 @@ class SensorThresholds {
       tempBaselineC: tempBaselineC ?? this.tempBaselineC,
       tempAlertC: tempAlertC ?? this.tempAlertC,
       tempRateOfRiseLimit: tempRateOfRiseLimit ?? this.tempRateOfRiseLimit,
-      humidityMinPercent: humidityMinPercent ?? this.humidityMinPercent,
-      humidityMaxPercent: humidityMaxPercent ?? this.humidityMaxPercent,
     );
   }
 
@@ -75,10 +67,6 @@ class SensorThresholds {
       tempAlertC: (json['temp_max_threshold_c'] as num?)?.toDouble() ?? 60.0,
       tempRateOfRiseLimit:
           (json['temp_ror_limit_c_per_min'] as num?)?.toDouble() ?? 6.0,
-      humidityMinPercent:
-          (json['humidity_min_pct'] as num?)?.toDouble() ?? 25.0,
-      humidityMaxPercent:
-          (json['humidity_max_pct'] as num?)?.toDouble() ?? 85.0,
     );
   }
 }

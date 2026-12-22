@@ -9,7 +9,7 @@ import '../models/fire_reading.dart';
 import '../providers/fire_system_provider.dart';
 
 /// Menampilkan dialog Force Relay bergaya seragam dengan dialog Acknowledge
-/// (header berwarna + 4 kotak data sensor), tanpa kolom Nama Pemeriksa dan Catatan.
+/// (header berwarna + 3 kotak data sensor), tanpa kolom Nama Pemeriksa dan Catatan.
 Future<bool> showForceRelayPopup(
   BuildContext context, {
   required FireDevice device,
@@ -342,7 +342,7 @@ class _ForceRelayPopupDialogState extends ConsumerState<ForceRelayPopupDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // 4 kotak data sensor terkini (2x2) seperti Acknowledge
+                    // 3 kotak data sensor terkini (FLAME & SMOKE di atas, TEMP lebar penuh di bawah)
                     Row(
                       children: [
                         Expanded(
@@ -367,25 +367,16 @@ class _ForceRelayPopupDialogState extends ConsumerState<ForceRelayPopupDialog> {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _RelaySensorBox(
-                            title: 'TEMP',
-                            badgeColor: const Color(0xFF191266),
-                            mainValue:
-                                '${AppFormatters.decimalComma(reading.temperature, digits: 1)} °C',
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _RelaySensorBox(
-                            title: 'HUMIDITY',
-                            badgeColor: const Color(0xFF0F766E),
-                            mainValue: '${reading.humidity.toStringAsFixed(0)}%',
-                          ),
-                        ),
-                      ],
+                    SizedBox(
+                      width: double.infinity,
+                      child: _RelaySensorBox(
+                        title: 'TEMP',
+                        badgeColor: const Color(0xFF191266),
+                        mainValue:
+                            '${AppFormatters.decimalComma(reading.temperature, digits: 1)} °C',
+                        subValue:
+                            '${reading.tempRateOfRise >= 0 ? '+' : ''}${AppFormatters.decimalComma(reading.tempRateOfRise, digits: 1)} °C/m',
+                      ),
                     ),
                     const SizedBox(height: 12),
 

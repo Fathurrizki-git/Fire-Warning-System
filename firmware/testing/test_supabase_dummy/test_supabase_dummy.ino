@@ -52,7 +52,6 @@ struct DummySample {
   float flameV;
   float smokeV;
   float tempC;
-  float humRh;
   float rorCMin;
 };
 
@@ -61,13 +60,13 @@ DummySample buildDummySample(DummyMode mode, uint32_t tick) {
   switch (mode) {
     case DummyMode::WASPADA:
       // Hanya 1 sensor melewati ambang (Smoke 35% >= 30%) -> Server status WASPADA
-      return {3.30f, 1.75f + (wave * 0.05f), 46.0f + (wave * 0.4f), 55.0f, 0.40f};
+      return {3.30f, 1.75f + (wave * 0.05f), 46.0f + (wave * 0.4f), 0.40f};
     case DummyMode::KEBAKARAN:
       // Multi-sensor melewati ambang -> Server status KEBAKARAN + Latch + Relay ON + Push FCM
-      return {0.75f, 2.65f + (wave * 0.08f), 65.5f + (wave * 0.5f), 35.0f, 8.50f};
+      return {0.75f, 2.65f + (wave * 0.08f), 65.5f + (wave * 0.5f), 8.50f};
     case DummyMode::FAULT:
       // Nilai sentinel gangguan sensor -> Server status FAULT + Push FCM
-      return {0.00f, 0.00f, -99.0f, 0.0f, 0.00f};
+      return {0.00f, 0.00f, -99.0f, 0.00f};
     case DummyMode::NORMAL:
     default:
       // Rentang operasi aman Panel Trafo 1 dengan variasi halus untuk grafik Trendline
@@ -75,7 +74,6 @@ DummySample buildDummySample(DummyMode mode, uint32_t tick) {
         3.28f - (fabsf(wave) * 0.04f),
         0.68f + (fabsf(wave) * 0.06f),
         43.5f + (wave * 1.2f),
-        62.0f - (wave * 1.5f),
         0.20f + (wave * 0.15f)
       };
   }
@@ -163,15 +161,14 @@ void sendDummyToSupabase() {
   reqDoc["p_flame_voltage"]      = serialized(String(s.flameV, 3));
   reqDoc["p_smoke_voltage"]      = serialized(String(s.smokeV, 3));
   reqDoc["p_temperature_c"]      = serialized(String(s.tempC, 2));
-  reqDoc["p_humidity_rh"]        = serialized(String(s.humRh, 2));
   reqDoc["p_temp_ror_c_per_min"] = serialized(String(s.rorCMin, 2));
 
   String payload;
   serializeJson(reqDoc, payload);
 
-  Serial.printf("\n[SEND #%lu | Mode:%s] Flm:%.2fV Smk:%.2fV T:%.1fC(%+.1fC/m) RH:%.0f%%\n",
+  Serial.printf("\n[SEND #%lu | Mode:%s] Flm:%.2fV Smk:%.2fV T:%.1fC(%+.1fC/m)\n",
                 (unsigned long)sampleTick, modeName(currentMode),
-                s.flameV, s.smokeV, s.tempC, s.rorCMin, s.humRh);
+                s.flameV, s.smokeV, s.tempC, s.rorCMin);
 
   const int httpCode = http.POST(payload);
   String body = http.getString();

@@ -1,8 +1,8 @@
 // ============================================================================
 // Uji Integrasi Keseluruhan Perangkat Keras (Modular C++) - Mode Lokal/Bench
 // Board: ESP32-WROOM-32U
-// - Bus I2C 1 (Wire  GPIO21/22): ADS1115 (A0 SEN-0004, A1 MQ-2), LCD 16x2, AHT20 #1
-// - Bus I2C 2 (Wire1 GPIO19/18): AHT20 #2
+// - Bus I2C (Wire GPIO21/22): ADS1115 (A0 SEN-0004, A1 MQ-2), LCD 16x2, AHT20 (Suhu)
+// - Pin cadangan GPIO19/18 (PIN_I2C2_SDA/SCL) dipertahankan untuk ekspansi komponen lain
 // - Relay Panel: GPIO26 (Active-HIGH)
 // Perintah Serial (115200):
 //   [s] Cetak ringkasan detail   [r] Reset Latch Alarm (Acknowledge lokal)
@@ -33,14 +33,12 @@ bool     manualRelayOn = false;
 void printDiagnostic(const SensorSample &s, const EvalResult &e) {
   Serial.printf(
       "[%s%s] Flm:%4.1f%%(%.2fV) | Smk:%4.1f%%(%.2fV)%s | "
-      "T:%.1fC[1:%s 2:%s](%+.1fC/m) | RH:%.0f%% | Relay:%s\n",
+      "T:%s(%+.1fC/m) | Relay:%s\n",
       statusToStr(e.confirmed), e.isLatched ? "-LATCH" : "",
       e.flamePct, s.flameVolt, e.smokePct, s.smokeVolt,
       s.mq2WarmingUp ? "[WARM]" : "",
-      s.temperatureC,
-      s.aht1Ok ? String(s.temp1C, 1).c_str() : "NA",
-      s.aht2Ok ? String(s.temp2C, 1).c_str() : "NA",
-      s.tempRorCMin, s.humidityRh,
+      s.ahtOk ? (String(s.temperatureC, 1) + "C").c_str() : "NA",
+      s.tempRorCMin,
       relay.isRelayOn() ? "ON" : "OFF");
 }
 
@@ -79,10 +77,9 @@ void setup() {
   Serial.begin(115200);
   relay.begin();
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 100000);
-  Wire1.begin(PIN_I2C2_SDA, PIN_I2C2_SCL, 100000);
 
   lcdUi.begin();
-  lcdUi.showBoot("EFW INTEGRASI", "INIT 2xAHT+ADC..");
+  lcdUi.showBoot("EFW INTEGRASI", "INIT AHT20+ADC..");
   sensors.begin();
   delay(800);
 
@@ -108,27 +105,19 @@ void loop() {
     SensorSample activeSample = sensors.latest();
     if (simMode != 0 && (int32_t)(simUntilMs - nowMs) > 0) {
       activeSample.adsOk  = true;
-      activeSample.aht1Ok = true;
-      activeSample.aht2Ok = true;
       activeSample.ahtOk  = true;
       activeSample.mq2WarmingUp = false;
       if (simMode == 2) {
         activeSample.flameVolt    = 0.85f;
         activeSample.smokeVolt    = 2.60f;
-        activeSample.temp1C       = 66.0f;
-        activeSample.temp2C       = 63.5f;
         activeSample.temperatureC = 66.0f;
         activeSample.tempRorCMin  = 8.5f;
-        activeSample.humidityRh   = 35.0f;
       } else {
         // Hanya 1 sensor melewati ambang (Smoke 35% >= 30%) agar trigCount == 1 -> WASPADA
         activeSample.flameVolt    = 3.30f;
         activeSample.smokeVolt    = 1.75f;
-        activeSample.temp1C       = 46.0f;
-        activeSample.temp2C       = 45.2f;
         activeSample.temperatureC = 46.0f;
         activeSample.tempRorCMin  = 0.5f;
-        activeSample.humidityRh   = 55.0f;
       }
     } else if (simMode != 0) {
       simMode = 0;

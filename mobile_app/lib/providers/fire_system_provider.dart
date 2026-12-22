@@ -868,7 +868,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           smokeVoltage: (0.64 + (w.abs() * 0.12)).clamp(0.1, 4.9),
           temperature: 43.0 + (w * 4.2),
           tempRateOfRise: 0.3 + (w * 0.2),
-          humidity: (63.0 - (w * 3.5)).clamp(20.0, 95.0),
           status: SystemStatus.normal,
           recordedAt: tSample,
         ),
@@ -894,7 +893,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           smokeVoltage: (0.67 + (w.abs() * 0.09)).clamp(0.1, 4.9),
           temperature: 45.2 + (w * 3.4),
           tempRateOfRise: 0.4 + (w * 0.25),
-          humidity: (61.5 - (w * 2.8)).clamp(20.0, 95.0),
           status: SystemStatus.normal,
           recordedAt: tSample,
         ),
@@ -928,7 +926,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           ),
           temperature: 46.5 + (w * 2.1) + micro,
           tempRateOfRise: 0.3 + (w * 0.2),
-          humidity: (62.0 - (w * 2.0) - (micro * 0.5)).clamp(20.0, 95.0),
           status: SystemStatus.normal,
           recordedAt: tSample,
         ),
@@ -946,7 +943,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
         flameVoltage: 3.26,
         smokeVoltage: 0.70,
         temperature: 46.2,
-        humidity: 61.5,
         createdAt: now.subtract(const Duration(hours: 2, minutes: 10)),
       ),
       FireEvent(
@@ -959,7 +955,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
         flameVoltage: 3.22,
         smokeVoltage: 0.94,
         temperature: 56.4,
-        humidity: 51.0,
         createdAt: now.subtract(const Duration(hours: 2, minutes: 28)),
       ),
       FireEvent(
@@ -972,7 +967,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
         flameVoltage: 3.30,
         smokeVoltage: 0.65,
         temperature: 42.1,
-        humidity: 63.0,
         createdAt: now.subtract(const Duration(hours: 7)),
       ),
     ];
@@ -1006,9 +1000,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     if (state.hasNoInternet) {
       return 'HP sedang tidak terhubung ke jaringan internet.';
     }
-    if (newThresholds.humidityMinPercent >= newThresholds.humidityMaxPercent) {
-      return 'Batas minimum kelembapan harus lebih kecil dari batas maksimum.';
-    }
 
     if (!state.isUsingDummyMode) {
       try {
@@ -1023,8 +1014,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
             'p_temp_baseline_c': newThresholds.tempBaselineC,
             'p_temp_max_threshold_c': newThresholds.tempAlertC,
             'p_temp_ror_limit_c_per_min': newThresholds.tempRateOfRiseLimit,
-            'p_humidity_min_pct': newThresholds.humidityMinPercent,
-            'p_humidity_max_pct': newThresholds.humidityMaxPercent,
           },
         );
       } catch (e) {
@@ -1087,12 +1076,10 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
     final fSt = r.evaluateFlameStatus(t, SystemStatus.normal);
     final sSt = r.evaluateSmokeStatus(t, SystemStatus.normal);
     final tSt = r.evaluateTempStatus(t, SystemStatus.normal);
-    final hSt = r.evaluateHumidityStatus(t, SystemStatus.normal);
 
     if (fSt == SystemStatus.fault ||
         sSt == SystemStatus.fault ||
-        tSt == SystemStatus.fault ||
-        hSt == SystemStatus.fault) {
+        tSt == SystemStatus.fault) {
       return SystemStatus.fault;
     }
 
@@ -1237,7 +1224,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           smokeVoltage: 0.68,
           temperature: 48.2,
           tempRateOfRise: 0.3,
-          humidity: 62.0,
           status: SystemStatus.normal,
           recordedAt: now,
         );
@@ -1253,7 +1239,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           smokeVoltage: warnSmokeVolt,
           temperature: t.tempAlertC - 3.5,
           tempRateOfRise: t.tempRateOfRiseLimit + 0.4,
-          humidity: 52.0,
           status: SystemStatus.waspada,
           recordedAt: now,
         );
@@ -1272,7 +1257,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           smokeVoltage: fireSmokeVolt,
           temperature: t.tempAlertC + 5.4,
           tempRateOfRise: t.tempRateOfRiseLimit + 2.8,
-          humidity: 35.0,
           status: SystemStatus.kebakaran,
           recordedAt: now,
         );
@@ -1287,7 +1271,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           smokeVoltage: 0.00,
           temperature: 46.0,
           tempRateOfRise: 0.0,
-          humidity: 60.0,
           status: SystemStatus.fault,
           recordedAt: now,
         );
@@ -1304,7 +1287,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
               smokeVoltage: 0.68,
               temperature: 48.2,
               tempRateOfRise: 0.2,
-              humidity: 62.0,
               status: SystemStatus.offline,
               recordedAt: lastSeen,
             );
@@ -1341,7 +1323,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
           flameVoltage: newReading.flameVoltage,
           smokeVoltage: newReading.smokeVoltage,
           temperature: newReading.temperature,
-          humidity: newReading.humidity,
           createdAt: now,
         ),
       );
@@ -1551,7 +1532,6 @@ class FireSystemNotifier extends Notifier<FireSystemState> {
       smokeVoltage: (base.smokeVoltage + jitter).clamp(0.1, 4.9),
       temperature: (base.temperature + (jitter * 6)).clamp(20.0, 84.0),
       tempRateOfRise: base.tempRateOfRise,
-      humidity: (base.humidity - (jitter * 8)).clamp(20.0, 95.0),
       status: state.activeDevice.status,
       recordedAt: now,
     );

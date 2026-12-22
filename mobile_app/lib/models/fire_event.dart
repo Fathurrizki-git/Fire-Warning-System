@@ -11,7 +11,6 @@ class FireEvent {
   final double flameVoltage;
   final double smokeVoltage;
   final double temperature;
-  final double humidity;
   final DateTime createdAt;
   final DateTime? acknowledgedAt;
   final String? acknowledgedBy;
@@ -26,7 +25,6 @@ class FireEvent {
     required this.flameVoltage,
     required this.smokeVoltage,
     required this.temperature,
-    required this.humidity,
     required this.createdAt,
     this.acknowledgedAt,
     this.acknowledgedBy,
@@ -54,7 +52,6 @@ class FireEvent {
       flameVoltage: flameVoltage,
       smokeVoltage: smokeVoltage,
       temperature: temperature,
-      humidity: humidity,
       createdAt: createdAt,
       acknowledgedAt: acknowledgedAt ?? this.acknowledgedAt,
       acknowledgedBy: acknowledgedBy ?? this.acknowledgedBy,
@@ -74,7 +71,6 @@ class FireEvent {
       flameVoltage: (json['flame_voltage'] as num?)?.toDouble() ?? 0.0,
       smokeVoltage: (json['smoke_voltage'] as num?)?.toDouble() ?? 0.0,
       temperature: (json['temperature_c'] as num?)?.toDouble() ?? 0.0,
-      humidity: (json['humidity_rh'] as num?)?.toDouble() ?? 0.0,
       createdAt: AppFormatters.parseServerTimestamp(json['created_at']) ??
           DateTime.now(),
       acknowledgedAt:

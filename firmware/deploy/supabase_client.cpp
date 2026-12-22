@@ -5,6 +5,7 @@
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <esp_task_wdt.h>
 #include <string.h>
 
 SystemStatus SupabaseClient::parseStatus(const char *raw) {
@@ -24,13 +25,18 @@ CloudSyncResponse SupabaseClient::sendReading(const SensorSample &s) {
 
   WiFiClientSecure client;
   client.setInsecure();
-  client.setTimeout(HTTP_TIMEOUT_MS / 1000 + 1);
+  client.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_SEC);
+  client.setTimeout((HTTP_TIMEOUT_MS / 1000) + 1);
 
   HTTPClient http;
+  http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
   http.setTimeout(HTTP_TIMEOUT_MS);
+  http.setReuse(false);
 
   String url = String(SUPABASE_URL) + "/rest/v1/rpc/ingest_fire_reading";
   if (!http.begin(client, url)) {
+    http.end();
+    client.stop();
     _cloudHealthy = false;
     return out;
   }
@@ -46,7 +52,6 @@ CloudSyncResponse SupabaseClient::sendReading(const SensorSample &s) {
   const float safeFlameV = s.adsOk ? s.flameVolt    : 0.0f;
   const float safeSmokeV = s.adsOk ? s.smokeVolt    : 0.0f;
   const float safeTempC  = (s.ahtOk && !isnan(s.temperatureC)) ? s.temperatureC : -99.0f;
-  const float safeHumRh  = (s.ahtOk && !isnan(s.humidityRh))   ? s.humidityRh   : 0.0f;
   const float safeRor    = (s.ahtOk && !isnan(s.tempRorCMin))  ? s.tempRorCMin  : 0.0f;
 
 #if ARDUINOJSON_VERSION_MAJOR >= 7
@@ -59,12 +64,12 @@ CloudSyncResponse SupabaseClient::sendReading(const SensorSample &s) {
   reqDoc["p_flame_voltage"]      = serialized(String(safeFlameV, 3));
   reqDoc["p_smoke_voltage"]      = serialized(String(safeSmokeV, 3));
   reqDoc["p_temperature_c"]      = serialized(String(safeTempC, 2));
-  reqDoc["p_humidity_rh"]        = serialized(String(safeHumRh, 2));
   reqDoc["p_temp_ror_c_per_min"] = serialized(String(safeRor, 2));
 
   String payload;
   serializeJson(reqDoc, payload);
 
+  esp_task_wdt_reset();
   const int httpCode = http.POST(payload);
   if (httpCode >= 200 && httpCode < 300) {
     String body = http.getString();
@@ -89,8 +94,6 @@ CloudSyncResponse SupabaseClient::sendReading(const SensorSample &s) {
         out.thresholds.tempBaselineC    = thr["temp_baseline_c"]          | 42.0f;
         out.thresholds.tempMaxC         = thr["temp_max_threshold_c"]     | 60.0f;
         out.thresholds.tempRorLimitCMin = thr["temp_ror_limit_c_per_min"] | 6.0f;
-        out.thresholds.humidityMinPct   = thr["humidity_min_pct"]         | 25.0f;
-        out.thresholds.humidityMaxPct   = thr["humidity_max_pct"]         | 85.0f;
       }
       _cloudHealthy = true;
     }
@@ -101,5 +104,7 @@ CloudSyncResponse SupabaseClient::sendReading(const SensorSample &s) {
   }
 
   http.end();
+  client.stop();
+  esp_task_wdt_reset();
   return out;
 }

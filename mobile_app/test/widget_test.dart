@@ -48,7 +48,8 @@ void main() {
       expect(find.textContaining('Sampling'), findsNothing);
       expect(find.textContaining('Agregasi'), findsNothing);
       expect(find.text('1 Hour'), findsOneWidget);
-      expect(find.text('NORMAL'), findsNWidgets(5));
+      expect(find.text('NORMAL'), findsNWidgets(4));
+      expect(find.text('HUMIDITY'), findsNothing);
       expect(find.text('RELAY'), findsOneWidget);
       expect(find.text('RELAY OFF'), findsOneWidget);
 
@@ -248,7 +249,7 @@ void main() {
       expect(find.byType(AcknowledgePopupDialog), findsOneWidget);
       expect(find.textContaining('Pop-up'), findsNothing);
       expect(find.text('Alarm Kebakaran'), findsNWidgets(2)); // Banner + Dialog Header
-      for (final label in ['FLAME', 'SMOKE', 'TEMP', 'HUMIDITY']) {
+      for (final label in ['FLAME', 'SMOKE', 'TEMP']) {
         expect(
           find.descendant(
             of: find.byType(AcknowledgePopupDialog),
@@ -257,6 +258,13 @@ void main() {
           findsOneWidget,
         );
       }
+      expect(
+        find.descendant(
+          of: find.byType(AcknowledgePopupDialog),
+          matching: find.text('HUMIDITY'),
+        ),
+        findsNothing,
+      );
 
       await tester.enterText(find.byType(TextField).at(0), 'Rizki');
       await tester.enterText(
@@ -312,7 +320,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('ESP32 OFFLINE'), findsOneWidget);
       expect(find.textContaining('Last Update:'), findsNWidgets(2));
-      expect(find.text('HUMIDITY'), findsOneWidget);
+      expect(find.text('TEMP'), findsOneWidget);
+      expect(find.text('HUMIDITY'), findsNothing);
 
       container
           .read(fireSystemProvider.notifier)
@@ -398,7 +407,6 @@ void main() {
           smokeVoltage: 0.66,
           temperature: 44.0,
           tempRateOfRise: 0.2,
-          humidity: 60.0,
           status: SystemStatus.normal,
           recordedAt: now,
         ),
@@ -471,7 +479,6 @@ void main() {
             smokeVoltage: 0.70,
             temperature: 45.5,
             tempRateOfRise: 0.4,
-            humidity: 60.0,
             status: SystemStatus.normal,
             recordedAt: ts,
           ),
@@ -498,7 +505,6 @@ void main() {
             flameVoltage: 0.8,
             smokeVoltage: 2.5,
             temperature: 68.0,
-            humidity: 35.0,
             createdAt: ts,
             acknowledgedAt: ts.add(const Duration(minutes: 2)),
             acknowledgedBy: 'Rizki',
@@ -530,7 +536,6 @@ void main() {
           smokeVoltage: 0.65,
           temperature: 44.0,
           tempRateOfRise: 0.1,
-          humidity: 60.0,
           status: SystemStatus.normal,
           recordedAt: now.subtract(const Duration(minutes: 40)),
         ),
@@ -541,7 +546,6 @@ void main() {
           smokeVoltage: 0.66,
           temperature: 45.0,
           tempRateOfRise: 0.1,
-          humidity: 59.0,
           status: SystemStatus.normal,
           recordedAt: now.subtract(const Duration(minutes: 39, seconds: 55)),
         ),
@@ -553,7 +557,6 @@ void main() {
           smokeVoltage: 0.67,
           temperature: 46.5,
           tempRateOfRise: 0.2,
-          humidity: 58.0,
           status: SystemStatus.normal,
           recordedAt: now,
         ),
@@ -632,7 +635,7 @@ void main() {
       );
       await tester.pump();
 
-      // 1. Klik kotak RELAY OFF -> pop-up Force Relay muncul dengan 4 kotak sensor & TANPA TextField
+      // 1. Klik kotak RELAY OFF -> pop-up Force Relay muncul dengan 3 kotak sensor & TANPA TextField
       await tester.tap(find.text('RELAY OFF'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
@@ -645,7 +648,7 @@ void main() {
         ),
         findsNothing,
       );
-      for (final label in ['FLAME', 'SMOKE', 'TEMP', 'HUMIDITY']) {
+      for (final label in ['FLAME', 'SMOKE', 'TEMP']) {
         expect(
           find.descendant(
             of: find.byType(ForceRelayPopupDialog),
@@ -654,6 +657,13 @@ void main() {
           findsOneWidget,
         );
       }
+      expect(
+        find.descendant(
+          of: find.byType(ForceRelayPopupDialog),
+          matching: find.text('HUMIDITY'),
+        ),
+        findsNothing,
+      );
 
       // 2. Aktifkan Force Relay ON
       await tester.tap(find.text('Force Relay ON'));

@@ -15,16 +15,16 @@ lib/
 │   ├── formatters.dart                         # Pemformat angka desimal koma, tanggal Indonesia, & parsing waktu WIB
 │   └── system_status.dart                      # Enum `SystemStatus` (NORMAL, WASPADA, KEBAKARAN, FAULT, OFFLINE)
 ├── models/
-│   ├── fire_device.dart                        # Model `FireDevice` & `SensorThresholds` (9 parameter ambang)
+│   ├── fire_device.dart                        # Model `FireDevice` & `SensorThresholds` (7 parameter ambang)
 │   ├── fire_reading.dart                       # Model `FireReading` + evaluasi status individual tiap sensor
 │   └── fire_event.dart                         # Model `FireEvent` (riwayat transisi status & status Acknowledge)
 ├── providers/
 │   └── fire_system_provider.dart               # `FireSystemNotifier` (Riverpod): Live Realtime, polling 5 dtk, RPC, & Simulasi
 ├── screens/
 │   ├── main_shell_screen.dart                  # Kerangka utama: latar gambar, header KTI, PageView 3 tab, & listener tap FCM
-│   ├── dashboard_screen.dart                   # Jam real-time, bar status, 4 kartu sensor + kartu Relay, & grafik geser otomatis 1 jam
-│   ├── trendline_screen.dart                   # Grafik interaktif (1 Hour / 1 Day / 1 Month), filter tanggal-jam, & skala Y auto/manual
-│   └── setting_screen.dart                     # Kartu informasi perangkat & formulir pengaturan 9 ambang batas sensor
+│   ├── dashboard_screen.dart                   # Jam real-time, bar status, 3 kartu sensor + Relay lebar penuh, & grafik geser otomatis 1 jam
+│   ├── trendline_screen.dart                   # Grafik interaktif 3 parameter sejajar 1 baris (1 Hour / 1 Day / 1 Month), filter tanggal-jam, & skala Y
+│   └── setting_screen.dart                     # Kartu informasi perangkat, Export CSV, & formulir pengaturan 7 ambang batas sensor
 ├── services/
 │   └── push_notification_service.dart          # Integrasi FCM + flutter_local_notifications (`early_fire_alarm_v2`)
 └── widgets/

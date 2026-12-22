@@ -12,7 +12,7 @@ private:
   bool readAdsVoltAvg(uint8_t ch, float &outVolt);
   static bool initAhtBus(TwoWire &bus);
   static bool triggerAhtBus(TwoWire &bus);
-  static bool collectAhtBus(TwoWire &bus, float &outTempC, float &outHumRh);
+  static bool collectAhtTemp(TwoWire &bus, float &outTempC);
   void updateRateOfRise(uint32_t nowMs, float tempC);
   static uint8_t crc8Aht(const uint8_t *data, uint8_t len);
 

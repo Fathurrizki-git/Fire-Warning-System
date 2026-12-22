@@ -16,8 +16,6 @@ void AlarmEvaluator::loadThresholdsFromNvs() {
   _thr.tempBaselineC    = prefs.getFloat("t_base", 42.0f);
   _thr.tempMaxC         = prefs.getFloat("t_max",  60.0f);
   _thr.tempRorLimitCMin = prefs.getFloat("t_ror",  6.0f);
-  _thr.humidityMinPct   = prefs.getFloat("h_min",  25.0f);
-  _thr.humidityMaxPct   = prefs.getFloat("h_max",  85.0f);
   prefs.end();
 }
 
@@ -29,9 +27,7 @@ void AlarmEvaluator::saveThresholdsToNvsIfChanged(const SensorThresholds &next) 
       fabsf(_thr.smokeAlertPct    - next.smokeAlertPct)    > 0.05f  ||
       fabsf(_thr.tempBaselineC    - next.tempBaselineC)    > 0.05f  ||
       fabsf(_thr.tempMaxC         - next.tempMaxC)         > 0.05f  ||
-      fabsf(_thr.tempRorLimitCMin - next.tempRorLimitCMin) > 0.05f  ||
-      fabsf(_thr.humidityMinPct   - next.humidityMinPct)   > 0.05f  ||
-      fabsf(_thr.humidityMaxPct   - next.humidityMaxPct)   > 0.05f;
+      fabsf(_thr.tempRorLimitCMin - next.tempRorLimitCMin) > 0.05f;
 
   _thr = next;
   if (!diff) return;
@@ -45,8 +41,6 @@ void AlarmEvaluator::saveThresholdsToNvsIfChanged(const SensorThresholds &next) 
   prefs.putFloat("t_base", _thr.tempBaselineC);
   prefs.putFloat("t_max",  _thr.tempMaxC);
   prefs.putFloat("t_ror",  _thr.tempRorLimitCMin);
-  prefs.putFloat("h_min",  _thr.humidityMinPct);
-  prefs.putFloat("h_max",  _thr.humidityMaxPct);
   prefs.end();
   Serial.println("[NVS] Ambang batas baru dari Supabase disimpan ke memori Flash.");
 }
@@ -83,20 +77,9 @@ const EvalResult &AlarmEvaluator::evaluate(const SensorSample &s, uint32_t nowMs
     _res.tempSt = SystemStatus::NORMAL;
   }
 
-  // 4. Sensor Kelembapan (AHT20)
-  if (!s.ahtOk || isnan(s.humidityRh) || s.humidityRh <= 1.0f || s.humidityRh >= 99.5f) {
-    _res.humSt = SystemStatus::FAULT;
-  } else if (s.humidityRh < (_thr.humidityMinPct - 8.0f) || s.humidityRh > (_thr.humidityMaxPct + 8.0f)) {
-    _res.humSt = SystemStatus::KEBAKARAN;
-  } else if (s.humidityRh < _thr.humidityMinPct || s.humidityRh > _thr.humidityMaxPct) {
-    _res.humSt = SystemStatus::WASPADA;
-  } else {
-    _res.humSt = SystemStatus::NORMAL;
-  }
-
-  // 5. Kombinasi Multi-Sensor (selaras dengan RPC `ingest_fire_reading`)
+  // 4. Kombinasi Multi-Sensor (selaras dengan RPC `ingest_fire_reading`)
   if (_res.flameSt == SystemStatus::FAULT || _res.smokeSt == SystemStatus::FAULT ||
-      _res.tempSt  == SystemStatus::FAULT || _res.humSt   == SystemStatus::FAULT) {
+      _res.tempSt  == SystemStatus::FAULT) {
     _res.rawStatus = SystemStatus::FAULT;
   } else {
     uint8_t trigCount = 0;
@@ -106,7 +89,7 @@ const EvalResult &AlarmEvaluator::evaluate(const SensorSample &s, uint32_t nowMs
 
     if (trigCount >= 2 || _res.flamePct >= (_thr.flameAlertPct + 25.0f)) {
       _res.rawStatus = SystemStatus::KEBAKARAN;
-    } else if (trigCount == 1 || _res.humSt != SystemStatus::NORMAL) {
+    } else if (trigCount == 1) {
       _res.rawStatus = SystemStatus::WASPADA;
     } else {
       _res.rawStatus = SystemStatus::NORMAL;

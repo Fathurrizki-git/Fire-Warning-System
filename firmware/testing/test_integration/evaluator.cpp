@@ -33,20 +33,9 @@ const EvalResult &AlarmEvaluator::evaluate(const SensorSample &s, const SensorTh
     _res.tempSt = SystemStatus::NORMAL;
   }
 
-  // 4. Evaluasi Sensor Kelembapan (AHT20)
-  if (!s.ahtOk || isnan(s.humidityRh) || s.humidityRh <= 1.0f || s.humidityRh >= 99.5f) {
-    _res.humSt = SystemStatus::FAULT;
-  } else if (s.humidityRh < (t.humidityMinPct - 8.0f) || s.humidityRh > (t.humidityMaxPct + 8.0f)) {
-    _res.humSt = SystemStatus::KEBAKARAN;
-  } else if (s.humidityRh < t.humidityMinPct || s.humidityRh > t.humidityMaxPct) {
-    _res.humSt = SystemStatus::WASPADA;
-  } else {
-    _res.humSt = SystemStatus::NORMAL;
-  }
-
-  // 5. Kombinasi Multi-Sensor (selaras 100% dengan RPC `ingest_fire_reading`)
+  // 4. Kombinasi Multi-Sensor (selaras 100% dengan RPC `ingest_fire_reading`)
   if (_res.flameSt == SystemStatus::FAULT || _res.smokeSt == SystemStatus::FAULT ||
-      _res.tempSt == SystemStatus::FAULT  || _res.humSt == SystemStatus::FAULT) {
+      _res.tempSt == SystemStatus::FAULT) {
     _res.rawStatus = SystemStatus::FAULT;
   } else {
     uint8_t trigCount = 0;
@@ -56,7 +45,7 @@ const EvalResult &AlarmEvaluator::evaluate(const SensorSample &s, const SensorTh
 
     if (trigCount >= 2 || _res.flamePct >= (t.flameAlertPct + 25.0f)) {
       _res.rawStatus = SystemStatus::KEBAKARAN;
-    } else if (trigCount == 1 || _res.humSt != SystemStatus::NORMAL) {
+    } else if (trigCount == 1) {
       _res.rawStatus = SystemStatus::WASPADA;
     } else {
       _res.rawStatus = SystemStatus::NORMAL;

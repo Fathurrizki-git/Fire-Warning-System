@@ -6,8 +6,7 @@ import 'fire_device.dart';
 enum SensorMetric {
   temperature,
   flame,
-  smoke,
-  humidity;
+  smoke;
 
   String get titleUpper {
     switch (this) {
@@ -17,8 +16,6 @@ enum SensorMetric {
         return 'FLAME';
       case SensorMetric.smoke:
         return 'SMOKE';
-      case SensorMetric.humidity:
-        return 'HUMIDITY';
     }
   }
 
@@ -30,8 +27,6 @@ enum SensorMetric {
         return 'Flame (%)';
       case SensorMetric.smoke:
         return 'Smoke (%)';
-      case SensorMetric.humidity:
-        return 'Humidity (%)';
     }
   }
 
@@ -41,7 +36,6 @@ enum SensorMetric {
         return '°C';
       case SensorMetric.flame:
       case SensorMetric.smoke:
-      case SensorMetric.humidity:
         return '%';
     }
   }
@@ -55,7 +49,6 @@ class FireReading {
   final double smokeVoltage; // ADS1115 A1 (Volt)
   final double temperature; // AHT20 (°C)
   final double tempRateOfRise; // Laju kenaikan suhu (°C/menit)
-  final double humidity; // AHT20 (%RH)
   final SystemStatus status;
   final DateTime recordedAt;
 
@@ -66,7 +59,6 @@ class FireReading {
     required this.smokeVoltage,
     required this.temperature,
     required this.tempRateOfRise,
-    required this.humidity,
     required this.status,
     required this.recordedAt,
   });
@@ -83,8 +75,6 @@ class FireReading {
         return flamePercent(t);
       case SensorMetric.smoke:
         return smokePercent(t);
-      case SensorMetric.humidity:
-        return humidity;
     }
   }
 
@@ -132,23 +122,6 @@ class FireReading {
     return SystemStatus.normal;
   }
 
-  /// Evaluasi status individual sensor Kelembapan (AHT20) untuk kotak indikator Humidity
-  SystemStatus evaluateHumidityStatus(
-    SensorThresholds t,
-    SystemStatus globalStatus,
-  ) {
-    if (globalStatus == SystemStatus.offline) return SystemStatus.offline;
-    if (humidity <= 1.0 || humidity >= 99.5) return SystemStatus.fault;
-    if (humidity < (t.humidityMinPercent - 8.0) ||
-        humidity > (t.humidityMaxPercent + 8.0)) {
-      return SystemStatus.kebakaran;
-    }
-    if (humidity < t.humidityMinPercent || humidity > t.humidityMaxPercent) {
-      return SystemStatus.waspada;
-    }
-    return SystemStatus.normal;
-  }
-
   factory FireReading.fromJson(Map<String, dynamic> json) {
     return FireReading(
       id: json['id'].toString(),
@@ -157,7 +130,6 @@ class FireReading {
       smokeVoltage: (json['smoke_voltage'] as num?)?.toDouble() ?? 0.0,
       temperature: (json['temperature_c'] as num?)?.toDouble() ?? 0.0,
       tempRateOfRise: (json['temp_ror_c_per_min'] as num?)?.toDouble() ?? 0.0,
-      humidity: (json['humidity_rh'] as num?)?.toDouble() ?? 0.0,
       status: SystemStatus.fromString(json['status']?.toString()),
       recordedAt: AppFormatters.parseServerTimestamp(json['recorded_at']) ??
           DateTime.now(),

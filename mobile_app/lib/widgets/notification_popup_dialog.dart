@@ -391,7 +391,6 @@ class _PopupEventItem extends StatelessWidget {
                         'Smoke ${smokePct.toStringAsFixed(0)}% (${event.smokeVoltage.toStringAsFixed(2)} V)',
                       ),
                       _chip('Temp ${event.temperature.toStringAsFixed(1)} °C'),
-                      _chip('Hum ${event.humidity.toStringAsFixed(0)}%'),
                     ],
                   ),
                   if (showAckRecord) ...[

@@ -5,13 +5,12 @@ void SensorManager::begin() {
   _bootMs = millis();
   _sample.mq2WarmingUp = true;
   initAhtBus(Wire);
-  initAhtBus(Wire1);
 
   // Pembacaan perdana sinkron agar sampel pertama langsung valid saat sistem menyala
-  triggerBothAht();
+  triggerAht();
   if (_ahtWaiting) {
     delay(85);
-    collectBothAht(millis());
+    collectAht(millis());
   }
 
   float fV = 0.0f, sV = 0.0f;
@@ -88,62 +87,39 @@ bool SensorManager::triggerAhtBus(TwoWire &bus) {
   return (bus.endTransmission() == 0);
 }
 
-bool SensorManager::collectAhtBus(TwoWire &bus, float &outTempC, float &outHumRh) {
+bool SensorManager::collectAhtTemp(TwoWire &bus, float &outTempC) {
   if (bus.requestFrom(AHT20_ADDR, (uint8_t)7) != 7) return false;
   uint8_t b[7];
   for (uint8_t i = 0; i < 7; i++) b[i] = bus.read();
   if ((b[0] & 0x80) != 0 || crc8Aht(b, 6) != b[6]) return false;
 
-  uint32_t rawH = ((uint32_t)b[1] << 12) | ((uint32_t)b[2] << 4) | (b[3] >> 4);
   uint32_t rawT = (((uint32_t)(b[3] & 0x0F)) << 16) | ((uint32_t)b[4] << 8) | b[5];
-
-  outHumRh = (rawH * 100.0f) / 1048576.0f;
   outTempC = ((rawT * 200.0f) / 1048576.0f) - 50.0f;
   return true;
 }
 
-void SensorManager::triggerBothAht() {
-  _trig1Ok = triggerAhtBus(Wire);
-  _trig2Ok = triggerAhtBus(Wire1);
-  if (!_trig1Ok) initAhtBus(Wire);
-  if (!_trig2Ok) initAhtBus(Wire1);
+void SensorManager::triggerAht() {
+  _trigOk = triggerAhtBus(Wire);
+  if (!_trigOk) initAhtBus(Wire);
 
-  if (_trig1Ok || _trig2Ok) {
+  if (_trigOk) {
     _ahtWaiting = true;
     _ahtTrigMs  = millis();
   } else {
-    _sample.aht1Ok = false;
-    _sample.aht2Ok = false;
-    _sample.ahtOk  = false;
+    _sample.ahtOk = false;
   }
 }
 
-void SensorManager::collectBothAht(uint32_t nowMs) {
+void SensorManager::collectAht(uint32_t nowMs) {
   _ahtWaiting = false;
-  _sample.aht1Ok = _trig1Ok && collectAhtBus(Wire,  _sample.temp1C, _sample.hum1Rh);
-  _sample.aht2Ok = _trig2Ok && collectAhtBus(Wire1, _sample.temp2C, _sample.hum2Rh);
+  _sample.ahtOk = _trigOk && collectAhtTemp(Wire, _sample.temperatureC);
 
-  if (!_sample.aht1Ok) initAhtBus(Wire);
-  if (!_sample.aht2Ok) initAhtBus(Wire1);
-
-  _sample.ahtOk = REQUIRE_BOTH_AHT20 ? (_sample.aht1Ok && _sample.aht2Ok)
-                                     : (_sample.aht1Ok || _sample.aht2Ok);
-
-  if (_sample.aht1Ok && _sample.aht2Ok) {
-    // Suhu memakai nilai tertinggi (hotspot) & kelembapan memakai rata-rata kedua sensor
-    _sample.temperatureC = max(_sample.temp1C, _sample.temp2C);
-    _sample.humidityRh   = (_sample.hum1Rh + _sample.hum2Rh) * 0.5f;
-  } else if (_sample.aht1Ok) {
-    _sample.temperatureC = _sample.temp1C;
-    _sample.humidityRh   = _sample.hum1Rh;
-  } else if (_sample.aht2Ok) {
-    _sample.temperatureC = _sample.temp2C;
-    _sample.humidityRh   = _sample.hum2Rh;
+  if (!_sample.ahtOk) {
+    initAhtBus(Wire);
+    return;
   }
 
-  if (_sample.ahtOk) {
-    updateRateOfRise(nowMs, _sample.temperatureC);
-  }
+  updateRateOfRise(nowMs, _sample.temperatureC);
 }
 
 void SensorManager::updateRateOfRise(uint32_t nowMs, float tempC) {
@@ -170,7 +146,7 @@ void SensorManager::tick(uint32_t nowMs) {
   _sample.mq2WarmingUp = (nowMs - _bootMs) < MQ2_WARMUP_MS;
 
   if (_ahtWaiting && (nowMs - _ahtTrigMs >= 85)) {
-    collectBothAht(nowMs);
+    collectAht(nowMs);
   }
 
   if (nowMs - _lastAdsMs >= SAMPLE_INTERVAL_MS) {
@@ -183,7 +159,7 @@ void SensorManager::tick(uint32_t nowMs) {
     _sample.smokeVolt = ok1 ? sV : 0.0f;
 
     if (!_ahtWaiting) {
-      triggerBothAht();
+      triggerAht();
     }
     _hasNewSample = true;
   }
